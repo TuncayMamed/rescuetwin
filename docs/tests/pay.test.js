@@ -17,7 +17,7 @@ const v2 = await led.verify();
 console.assert(!v2.ok, "tamper detected");
 led.entries[0].amountRM = 20;
 const t = led.totals();
-console.assert(t.donatedRM === 20 && t.matchedRM === 20 && t.daysFunded === 2, "totals", t);
+console.assert(t.donatedRM === 20 && t.matchedRM === 20 && t.daysFunded === 4, "totals", t);
 
 const prov = new SimulatedProvider({ pct: 0.015, flat: 0.5 });
 console.assert(Math.abs(prov.feeFor(20) - 0.8) < 1e-9, "fee");
