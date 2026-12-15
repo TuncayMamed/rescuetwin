@@ -27,10 +27,12 @@ async function loadShard(species) {
 
 export function applyPca(feat960) {
   if (!pca) throw new Error("call loadGallery() first");
+  // kernel fit PCA on L2-normalized features — normalize input the same way
+  const nf = Math.hypot(...feat960) || 1;
   const d = new Float32Array(128);
   for (let k = 0; k < 128; k++) {
     let a = 0;
-    for (let j = 0; j < 960; j++) a += pca.components[k][j] * (feat960[j] - pca.mean[j]);
+    for (let j = 0; j < 960; j++) a += pca.components[k][j] * (feat960[j] / nf - pca.mean[j]);
     d[k] = a;
   }
   const n = Math.hypot(...d) || 1;
