@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RescueTwin — AI Fur Good</title>
+<meta name="description" content="Find your pet's rescue twin. Sponsor its shelter stay.">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--txt:#e2e8f0;--mut:#94a3b8;--acc:#f59e0b;--ok:#22c55e;--err:#ef4444;--line:#334155}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--txt);font:16px/1.5 system-ui,sans-serif;min-height:100vh}
+.wrap{max-width:880px;margin:0 auto;padding:16px}
+.badge{font-size:11px;padding:2px 8px;border-radius:99px;background:#7c2d12;color:#fdba74;display:inline-block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin:12px 0}
+button,.btn{background:var(--acc);color:#1f2937;border:0;border-radius:10px;padding:10px 18px;font-weight:600;cursor:pointer;font-size:15px}
+button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line)}
+button.sm{padding:6px 12px;font-size:13px}
+button:disabled{opacity:.45;cursor:default}
+input,select,textarea{width:100%;background:#0b1220;border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:9px 12px;font-size:15px}
+label{display:block;font-size:12px;color:var(--mut);margin:10px 0 4px}
+.grid{display:grid;gap:12px}
+.g2{grid-template-columns:1fr 1fr}.g3{grid-template-columns:repeat(3,1fr)}
+.mut{color:var(--mut);font-size:13px}
+.big{font-size:22px;font-weight:700}
+.bar{height:10px;background:#0b1220;border-radius:99px;overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--ok);transition:width .4s}
+.twin{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#0b1220;cursor:pointer;transition:transform .15s}
+.twin:hover{transform:scale(1.02);border-color:var(--acc)}
+.twin img{width:100%;aspect-ratio:1;object-fit:cover;display:block}
+.twin .in{padding:10px}
+.drop{border:2px dashed var(--line);border-radius:14px;padding:44px;text-align:center;color:var(--mut)}
+.drop.over{border-color:var(--acc);color:var(--acc)}
+#simbar{position:fixed;top:0;left:0;right:0;background:#7c2d12;color:#fed7aa;text-align:center;font-size:12px;padding:5px;z-index:50}
+.spin{display:inline-block;width:18px;height:18px;border:3px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:sp .8s linear infinite;vertical-align:middle}
+@keyframes sp{to{transform:rotate(360deg)}}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left}
+.ok{color:var(--ok)}.err{color:var(--err)}
+.petface{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:10px}
+a{color:#7dd3fc}
+</style>
+</head>
+<body>
+<div id="simbar">SIMULATED — no money moves · sample data from PetFinder.my (Kaggle), no real fundraising</div>
+<div class="wrap" id="app" style="padding-top:44px"></div>
+<script src="lib/ort/ort.wasm.min.js"></script>
+<script src="lib/qrcode-generator.js"></script>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,370 @@
+// RescueTwin SPA — hash router + views. No build step.
+import { loadEmbed, embed } from "./ml/embed.js";
+import { loadGallery, applyPca, topK } from "./ml/retrieval.js";
+import { GbmMulticlass } from "./ml/gbm.js";
+import { applyCalibration } from "./ml/calib.js";
+import { remaining, waitRange, campaignTarget, sKnots, S } from "./ml/waitmath.js";
+import { drawTwinCard, shareCard } from "./card/twincard.js";
+import { state, loadModels, petProbs, predictedRemainingDays, RM_PER_DAY } from "./state.js";
+import { newChain, applyMatch } from "./pay/match.js";
+import { isDuplicate } from "./ml/dupguard.js";
+
+const app = document.getElementById("app");
+const BREEDS = await fetch("models/breeds.json").then(r=>r.json()).catch(()=>({}));
+const STATES = {41326:"Selangor",41327:"Kuala Lumpur",41330:"Johor",41332:"Kedah",41335:"Kelantan",41336:"Melaka",41342:"Negeri Sembilan",41345:"Pahang",41361:"Penang",41401:"Perak",41415:"Perlis",41324:"Pulau Pinang",41425:"Sabah",41467:"Sarawak",41469:"Terengganu",41427:"Labuan"};
+
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const petThumb = (id) => `gallery/thumbs/${id}.webp`;
+const nav = (h) => (location.hash = h);
+const fmtRM = (x) => "RM " + (+x).toFixed(2).replace(/\.00$/, "");
+
+function view(html) { app.innerHTML = html; window.scrollTo(0, 0); }
+
+// ---------- home / upload ----------
+async function vHome() {
+  const t = state.ledger.totals();
+  view(`
+  <div class="card"><span class="badge">PetFinder.my · AI Fur Good</span>
+    <h1 style="margin:10px 0 6px">Find your pet's <span style="color:var(--acc)">rescue twin</span></h1>
+    <p class="mut">Upload a photo of your own cat or dog. On-device AI finds a look-alike shelter pet —
+    sponsor its wait, a match pool doubles it, and your TwinCard brings the next donor.</p>
+    <p class="mut ok">✓ photo never leaves your device</p>
+  </div>
+  <div class="card">
+    <div class="drop" id="drop">
+      <div class="big">Drop a photo</div>
+      <p>or <button class="ghost sm" onclick="document.getElementById('file').click()">browse</button></p>
+      <input type="file" id="file" accept="image/*" hidden>
+      <p class="mut">no pet? <a href="#/twin-sample" id="samp">try a sample photo</a> · <a href="#/gallery">browse the gallery</a></p>
+    </div>
+    <div id="work" class="mut" style="margin-top:10px"></div>
+  </div>
+  <div class="card grid g3" style="text-align:center">
+    <div><div class="big" id="t1">—</div><div class="mut">RM raised (incl. simulated)</div></div>
+    <div><div class="big" id="t2">—</div><div class="mut">care-days funded</div></div>
+    <div><div class="big" id="t3">${state.pets.size}</div><div class="mut">pets in gallery</div></div>
+  </div>
+  <p class="mut"><a href="#/method">How it works & costs</a> · <a href="#/ledger">Transparent ledger</a> · <a href="#/add">I'm a rescuer</a></p>`);
+  document.getElementById("t1").textContent = fmtRM(t.donatedRM + t.matchedRM);
+  document.getElementById("t2").textContent = Math.round(t.daysFunded);
+  const file = document.getElementById("file"), drop = document.getElementById("drop"), work = document.getElementById("work");
+  const go = async (f) => {
+    if (!f) return;
+    work.innerHTML = `<span class="spin"></span> loading model…`;
+    try {
+      await loadEmbed();
+      work.innerHTML = `<span class="spin"></span> finding twins…`;
+      const r = await embed(f);
+      if (!r.gate.isPet) { work.innerHTML = `<span class="err">We can't see a cat or dog in that photo — try another. (dogs & cats only)</span>`; return; }
+      const emb128 = applyPca(r.feat960);
+      state.pendingTwin = { emb128, gate: r.gate, file: f };
+      nav("#/twin");
+    } catch (e) { work.innerHTML = `<span class="err">Couldn't read that image (${esc(e.message)}). Try a JPEG/PNG.</span>`; }
+  };
+  file.onchange = () => go(file.files[0]);
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+  drop.ondragleave = () => drop.classList.remove("over");
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); go(e.dataTransfer.files[0]); };
+  document.getElementById("samp").onclick = async (e) => {
+    e.preventDefault();
+    const ids = [...state.pets.keys()];
+    nav("#/pet/" + ids[Math.floor(Math.random() * ids.length)]);
+  };
+}
+
+// ---------- twin results ----------
+async function vTwin() {
+  const tw = state.pendingTwin;
+  if (!tw) return nav("#/");
+  view(`<div class="card"><div class="big"><span class="spin"></span> searching ${tw.gate.species} gallery…</div></div>`);
+  const k = await topK(tw.emb128, tw.gate.species, 3);
+  const cards = k.map((c, i) => {
+    const pet = state.pets.get(c.meta.PetID);
+    const p = petProbs(pet);
+    const rem = Math.round(remaining(p, pet.daysListed));
+    return `<div class="twin" data-pet="${c.meta.PetID}">
+      <img src="${petThumb(c.meta.PetID)}" loading="lazy" alt="">
+      <div class="in"><b>${esc(c.meta.Name || "Unnamed")}</b>
+      <div class="mut">twin strength: top ${100 - c.pctRank}% · ~${rem}d wait expected</div>
+      <div class="mut">${esc(STATES[c.meta.State] || c.meta.State)} · age ${c.meta.Age}mo</div></div>
+    </div>`;
+  }).join("");
+  view(`<div class="card"><div class="big">Your ${tw.gate.species === "dog" ? "🐶" : "🐱"} has ${k.length} rescue twins</div>
+    <p class="mut">ranked by visual similarity · long-wait pets get a small boost</p></div>
+    <div class="grid g3">${cards}</div>
+    <div class="card"><button class="ghost" onclick="location.hash='#/'">try another photo</button></div>`);
+  document.querySelectorAll(".twin").forEach((el) => (el.onclick = () => nav("#/pet/" + el.dataset.pet)));
+}
+
+// ---------- pet / campaign page ----------
+async function vPet(id) {
+  const pet = state.pets.get(id);
+  if (!pet) return nav("#/");
+  const p = petProbs(pet);
+  const r = waitRange(p, pet.daysListed);
+  const rem = remaining(p, pet.daysListed);
+  const target = campaignTarget(p, pet.daysListed, RM_PER_DAY);
+  const fundedRM = pet.daysFunded * RM_PER_DAY;
+  const pct = Math.min(100, (pet.daysFunded / Math.max(rem, 1)) * 100);
+  const weeks = (x) => (x >= 7 ? `${Math.round(x / 7)} wk` : `${Math.round(x)} d`);
+  view(`
+  <div class="card grid g2">
+    <img class="petface" src="${petThumb(id)}" onerror="this.style.display='none'">
+    <div>
+      <span class="badge">sample data — not a real animal</span>
+      <h2>${esc(pet.Name || "Unnamed")}</h2>
+      <p class="mut">${pet.Type === 1 ? "Dog" : "Cat"} · ${esc(BREEDS[pet.Breed1] || "breed " + pet.Breed1)} · age ${pet.Age}mo · ${esc(STATES[pet.State] || "")}</p>
+      <p>likely wait: <b>${weeks(r.p10)}–${weeks(r.p90)}</b> <span class="mut">(median ~${weeks(r.p50)})</span></p>
+      <p>care cost ~<b>${fmtRM(RM_PER_DAY)}/day</b> → target <b>${fmtRM(target)}</b></p>
+      <div class="bar"><i style="width:${pct}%"></i></div>
+      <p class="mut">${Math.round(pet.daysFunded)} of ~${Math.round(rem)} expected days funded</p>
+      ${pet.adopted ? '<p class="ok"><b>ADOPTED — gifts roll to the next waiting pet</b></p>' : ""}
+    </div>
+  </div>
+  <div class="card">
+    <div class="big">Fund days of care</div>
+    <div class="grid g3" style="margin:10px 0">
+      ${[10, 20, 50].map((rm) => `<button data-rm="${rm}">${fmtRM(rm)}<br><small>${(rm / RM_PER_DAY).toFixed(1)} day${rm / RM_PER_DAY === 1 ? "" : "s"}</small></button>`).join("")}
+    </div>
+    <p class="mut">1:1 sponsor match up to RM ${50} per donor · if ${esc(pet.Name || "this pet")} is adopted first, leftover days roll to the next pet at this shelter</p>
+  </div>
+  <div class="card">
+    <label>listed for (demo slider — production uses real listing date)</label>
+    <input type="range" id="days" min="0" max="120" value="${pet.daysListed}">
+    <span id="dval" class="mut">${pet.daysListed} days</span>
+  </div>`);
+  document.getElementById("days").oninput = (e) => {
+    pet.daysListed = +e.target.value;
+    document.getElementById("dval").textContent = `${pet.daysListed} days`;
+    vPet(id);
+  };
+  document.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => {
+    state.payCtx = { petId: id, amountRM: +b.dataset.rm };
+    nav("#/pay");
+  }));
+}
+
+// ---------- checkout ----------
+async function vPay() {
+  const ctx = state.payCtx;
+  if (!ctx) return nav("#/");
+  const pet = state.pets.get(ctx.petId);
+  const days = ctx.amountRM / RM_PER_DAY;
+  const ref = state.refChain; // stashed by router when arriving via ?ref=<chainId>
+  const fee = state.provider.feeFor(ctx.amountRM);
+  view(`
+  <div class="card"><div class="big">Checkout — SIMULATED</div>
+    <p>${fmtRM(ctx.amountRM)} → ${days.toFixed(1)} care-days for <b>${esc(pet.Name || ctx.petId)}</b></p>
+    <table><tr><td>donation</td><td>${fmtRM(ctx.amountRM)}</td></tr>
+      <tr><td>gateway fee (est.)</td><td>- ${fmtRM(fee)}</td></tr>
+      <tr><td>net to shelter</td><td><b>${fmtRM(ctx.amountRM - fee)}</b></td></tr>
+      <tr><td>sponsor match (1:1)</td><td class="ok">+ up to ${fmtRM(ctx.amountRM)}</td></tr></table>
+    <p class="mut">funds pool to the verified shelter care fund · rollover disclosed at checkout</p>
+    <div style="margin-top:14px">
+      <button id="ok">pay ${fmtRM(ctx.amountRM)}</button>
+      <button class="ghost" id="decline">simulate decline</button>
+      <button class="ghost" id="abandon">simulate abandon</button>
+    </div>
+    <div id="msg" style="margin-top:10px"></div>
+  </div>`);
+  const msg = document.getElementById("msg");
+  const settle = async (outcome) => {
+    const sess = await state.provider.create(ctx);
+    const s = await state.provider.settle(sess.id, outcome);
+    if (s.state !== "paid") {
+      msg.innerHTML = `<span class="err">${s.state === "failed" ? "Card declined — try again." : "Checkout abandoned — nothing charged."}</span>`;
+      await state.ledger.append({ type: s.state === "failed" ? "decline" : "abandon", petId: ctx.petId, shelterId: pet.RescuerID || "shelter", amountRM: 0 });
+      return;
+    }
+    await state.ledger.append({ type: "donation", petId: ctx.petId, shelterId: pet.RescuerID || "shelter", amountRM: ctx.amountRM, days, fee: s.feeRM });
+    pet.daysFunded += days;
+    // match chain
+    let chain = ref ? state.chains.get(ref) : null;
+    if (!chain) { chain = newChain("donor-" + Math.random().toString(36).slice(2, 8)); state.chains.set(chain.id, chain); }
+    const donor = "donor-" + Math.random().toString(36).slice(2, 8);
+    const m = applyMatch(chain, donor, ctx.amountRM);
+    if (m > 0) await state.ledger.append({ type: "match", petId: ctx.petId, shelterId: pet.RescuerID || "shelter", amountRM: m, days: m / RM_PER_DAY });
+    msg.innerHTML = `<p class="ok big">✓ funded ${days.toFixed(1)} days${m ? ` + RM ${m} matched` : ""}</p>
+      <button id="card">create my TwinCard →</button>
+      <p class="mut" style="margin-top:8px">chain link: <a href="#/pet/${ctx.petId}?ref=${chain.id}">ref=${chain.id.slice(0, 8)}</a></p>`;
+    document.getElementById("card").onclick = () => nav("#/card/" + ctx.petId);
+  };
+  document.getElementById("ok").onclick = () => settle("success");
+  document.getElementById("decline").onclick = () => settle("decline");
+  document.getElementById("abandon").onclick = () => settle("abandon");
+}
+
+// ---------- twincard ----------
+async function vCard(id) {
+  const pet = state.pets.get(id);
+  const tw = state.pendingTwin;
+  view(`<div class="card"><div class="big">Your TwinCard</div><div id="cw"><span class="spin"></span></div></div>`);
+  const cv = document.createElement("canvas");
+  let userBmp;
+  if (tw?.file) userBmp = await createImageBitmap(tw.file);
+  else { userBmp = new Image(); userBmp.src = petThumb(id); await userBmp.decode(); }
+  const p = petProbs(pet);
+  await drawTwinCard(cv, {
+    userImg: userBmp, twinThumbUrl: petThumb(id),
+    twin: { name: pet.Name || "Unnamed", p, daysListed: pet.daysListed, pctRank: 97 },
+    fundedDays: Math.round(pet.daysFunded), targetDays: Math.round(remaining(p, pet.daysListed)),
+    chainUrl: location.origin + location.pathname + "#/pet/" + id + "?ref=" + (state.refChain || "demo"),
+  });
+  document.getElementById("cw").innerHTML = "";
+  cv.style.maxWidth = "420px"; cv.style.width = "100%";
+  document.getElementById("cw").appendChild(cv);
+  const btn = document.createElement("button");
+  btn.textContent = "share / download";
+  btn.style.marginTop = "12px";
+  btn.onclick = () => shareCard(cv);
+  document.getElementById("cw").appendChild(btn);
+}
+
+// ---------- rescuer add-pet ----------
+async function vAdd() {
+  view(`<div class="card"><div class="big">Rescuer: add a pet</div>
+    <p class="mut">live wait prediction from the same calibrated model that powers the gallery</p>
+    <div class="grid g2">
+      <div><label>species</label><select id="type"><option value="1">dog</option><option value="2">cat</option></select></div>
+      <div><label>age (months)</label><input id="age" type="number" value="12"></div>
+      <div><label>gender</label><select id="gender"><option value="1">male</option><option value="2">female</option><option value="3">mixed</option></select></div>
+      <div><label>size</label><select id="size"><option value="1">small</option><option value="2" selected>medium</option><option value="3">large</option><option value="4">xlarge</option></select></div>
+      <div><label>fur</label><select id="fur"><option value="1">short</option><option value="2">medium</option><option value="3">long</option></select></div>
+      <div><label>vaccinated</label><select id="vacc"><option value="1">yes</option><option value="2">no</option><option value="3">unknown</option></select></div>
+      <div><label>sterilized</label><select id="ster"><option value="1">yes</option><option value="2">no</option><option value="3">unknown</option></select></div>
+      <div><label>health</label><select id="health"><option value="1">healthy</option><option value="2">minor injury</option><option value="3">serious</option></select></div>
+      <div><label>fee (RM)</label><input id="fee" type="number" value="0"></div>
+      <div><label>state</label><select id="st">${Object.entries(STATES).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select></div>
+    </div>
+    <label>description</label><textarea id="desc" rows="3" placeholder="Sweet rescue looking for a home…"></textarea>
+    <label>photo</label><input type="file" id="ph" accept="image/*">
+    <div style="margin-top:14px"><button id="go">predict wait & check photo</button></div>
+    <div id="out"></div></div>`);
+  document.getElementById("go").onclick = async () => {
+    const g = (id) => document.getElementById(id).value;
+    const desc = g("desc");
+    const f = document.getElementById("ph").files[0];
+    let photoAmt = f ? 1 : 0, dup = false, gate = null;
+    if (f) {
+      await loadEmbed();
+      const r = await embed(f);
+      gate = r.gate;
+      dup = await isDuplicate(applyPca(r.feat960), r.gate.species);
+    }
+    const row = {
+      Type: +g("type"), Age: +g("age"), Breed1: 307, Gender: +g("gender"),
+      Color1: 1, MaturitySize: +g("size"), FurLength: +g("fur"),
+      Vaccinated: +g("vacc"), Dewormed: 3, Sterilized: +g("ster"), Health: +g("health"),
+      Quantity: 1, Fee: +g("fee"), State: +g("st"), PhotoAmt: photoAmt, VideoAmt: 0,
+      pure_breed: 0, is_free: +g("fee") === 0 ? 1 : 0, n_colors: 1, has_name: 1,
+      desc_chars: desc.length, desc_words: desc.split(/\s+/).filter(Boolean).length,
+    };
+    const p = applyCalibration(state.gbm.raw(row), state.calib);
+    const r = waitRange(p, 0);
+    const wk = (x) => `${Math.round(x / 7)} wk`;
+    document.getElementById("out").innerHTML = `
+      <div class="card" style="border-color:${dup ? "var(--err)" : "var(--ok)"}">
+        ${dup ? `<p class="err"><b>⚠ possible duplicate photo</b> — similarity over threshold. Campaign held for review.</p>` : ""}
+        ${gate && !gate.isPet ? `<p class="err">photo doesn't look like a cat/dog</p>` : ""}
+        <p>predicted wait: <b>${wk(r.p10)}–${wk(r.p90)}</b> (median ~${wk(r.p50)}) · expected ${Math.round(remaining(p, 0))} billed days</p>
+        <p class="mut">suggested target ≈ ${fmtRM(campaignTarget(p, 0, RM_PER_DAY))} at RM ${RM_PER_DAY}/day</p>
+        <div class="mut">P(fast) = ${(p[0] + p[1]).toFixed(2)} · P(long) = ${(p[3] + p[4]).toFixed(2)}</div>
+      </div>`;
+  };
+}
+
+// ---------- gallery / mark-adopted demo ----------
+async function vGallery() {
+  const pets = [...state.pets.values()].slice(0, 60);
+  view(`<div class="card"><div class="big">Gallery</div><p class="mut">click a pet to sponsor · rescuer tools on each card</p></div>
+    <div class="grid g3">${pets.map((p) => `
+      <div class="twin" data-pet="${p.PetID}">
+        <img src="${petThumb(p.PetID)}" loading="lazy">
+        <div class="in"><b>${esc(p.Name || "Unnamed")}</b>
+        <div class="mut">~${Math.round(remaining(petProbs(p), p.daysListed))}d expected wait · ${Math.round(p.daysFunded)}d funded</div>
+        <button class="ghost sm" data-adopt="${p.PetID}">mark adopted (demo)</button></div>
+      </div>`).join("")}</div>`);
+  document.querySelectorAll(".twin").forEach((el) => (el.onclick = (e) => {
+    if (e.target.dataset.adopt) return;
+    nav("#/pet/" + el.dataset.pet);
+  }));
+  document.querySelectorAll("[data-adopt]").forEach((b) => (b.onclick = async (e) => {
+    e.stopPropagation();
+    const pet = state.pets.get(b.dataset.adopt);
+    pet.adopted = true;
+    // rollover: leftover days -> next pet by predicted remaining
+    const left = Math.max(0, remaining(petProbs(pet), pet.daysListed) - pet.daysFunded);
+    if (left > 0) {
+      const next = [...state.pets.values()]
+        .filter((q) => !q.adopted && q.PetID !== pet.PetID && q.species === pet.species)
+        .sort((a, b2) => predictedRemainingDays(b2) - predictedRemainingDays(a))[0];
+      if (next) {
+        next.daysFunded += left;
+        await state.ledger.append({ type: "rollover", petId: next.PetID, fromPetId: pet.PetID, shelterId: pet.RescuerID || "shelter", amountRM: 0, days: left });
+      }
+    }
+    vGallery();
+  }));
+}
+
+// ---------- ledger ----------
+async function vLedger() {
+  const t = state.ledger.totals();
+  const rows = state.ledger.entries.slice(-40).reverse().map((e) => `
+    <tr><td>${new Date(e.ts).toLocaleTimeString()}</td><td>${e.type}</td>
+    <td>${e.petId?.slice(0, 9) || ""}${e.synthetic ? ' <span class="badge">sim</span>' : ""}</td>
+    <td>${e.amountRM ? fmtRM(e.amountRM) : "—"}</td><td>${e.days ? e.days.toFixed(1) + "d" : "—"}</td></tr>`).join("");
+  view(`<div class="card"><div class="big">Transparent ledger</div>
+    <p class="mut">append-only, hash-chained — every event verifiable in-browser (data-model demo, not security)</p>
+    <div class="grid g3" style="text-align:center">
+      <div><div class="big">${fmtRM(t.donatedRM)}</div><div class="mut">donated</div></div>
+      <div><div class="big ok">${fmtRM(t.matchedRM)}</div><div class="mut">matched</div></div>
+      <div><div class="big">${Math.round(t.daysFunded)}</div><div class="mut">days funded</div></div>
+    </div>
+    <p style="margin:10px 0"><button class="sm ghost" id="ver">verify chain</button>
+    <button class="sm ghost" id="rst">reset demo</button> <span id="vr" class="mut"></span></p>
+    <table><tr><th>time</th><th>type</th><th>pet</th><th>RM</th><th>days</th></tr>${rows}</table></div>`);
+  document.getElementById("ver").onclick = async () => {
+    const r = await state.ledger.verify();
+    document.getElementById("vr").textContent = r.ok ? `✓ ${r.n} entries verified` : `✗ broken at ${r.at}`;
+  };
+  document.getElementById("rst").onclick = () => { state.ledger.reset(); location.reload(); };
+}
+
+// ---------- method / costs ----------
+async function vMethod() {
+  view(`<div class="card"><div class="big">How it works — and what it costs</div>
+  <h3 style="margin:12px 0 4px">The loop</h3>
+  <ol><li>Upload your pet's photo → <b>on-device</b> MobileNetV3 finds its shelter twin (photo never leaves the device).</li>
+  <li>Sponsor the twin's wait in concrete units — RM ${RM_PER_DAY} = 1 day of care, priced by a calibrated LightGBM wait model.</li>
+  <li>A CSR match pool doubles gifts (capped); leftover days roll over if the pet is adopted first.</li>
+  <li>Your TwinCard carries a referral link — friends match you, the chain compounds.</li></ol>
+  <h3 style="margin:12px 0 4px">Honesty box</h3>
+  <ul class="mut"><li>All pets are sample listings from the 2019 PetFinder dataset — no real fundraising happens.</li>
+  <li>The wait model is honest about uncertainty: modest signal (QWK ≈ 0.30), so we show ranges, not promises.</li>
+  <li>Checkout + ledger are simulations of the real provider interface (Billplz/ToyyibPay/Stripe MY in production).</li></ul>
+  <h3 style="margin:12px 0 4px">Cost per 1,000 users (assumption-driven)</h3>
+  <table><tr><th></th><th>low</th><th>base</th><th>high</th></tr>
+  <tr><td>infra + compute</td><td>$0.10</td><td>$0.30</td><td>$0.50</td></tr>
+  <tr><td>conversion</td><td>0.8% × RM10</td><td>2% × RM12</td><td>4% × RM15</td></tr>
+  <tr><td>funds raised</td><td>RM 80</td><td><b>RM 240</b></td><td>RM 600</td></tr></table>
+  <p class="mut" style="margin-top:8px">inference runs on visitors' devices — zero server GPU. Gallery shards + thumbs are static CDN files.
+  Matched funds come from sponsors, not product-driven donations.</p></div>`);
+}
+
+// ---------- router ----------
+const routes = {
+  "": vHome, "/": vHome, "/twin": vTwin, "/pay": vPay,
+  "/ledger": vLedger, "/add": vAdd, "/method": vMethod, "/gallery": vGallery,
+};
+async function route() {
+  const [path, qs] = location.hash.slice(1).split("?");
+  const ref = new URLSearchParams(qs || "").get("ref");
+  if (ref) state.refChain = ref;
+  if (!state.ready) { view(`<div class="card"><span class="spin"></span> loading models…</div>`); await loadModels(); }
+  if (path.startsWith("/pet/")) return vPet(path.slice(5));
+  if (path.startsWith("/card/")) return vCard(path.slice(6));
+  (routes[path] || vHome)();
+}
+addEventListener("hashchange", route);
+route();
