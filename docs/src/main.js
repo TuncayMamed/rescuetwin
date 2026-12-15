@@ -5,7 +5,7 @@ import { GbmMulticlass } from "./ml/gbm.js";
 import { applyCalibration } from "./ml/calib.js";
 import { remaining, waitRange, campaignTarget, sKnots, S } from "./ml/waitmath.js";
 import { drawTwinCard, shareCard } from "./card/twincard.js";
-import { state, loadModels, petProbs, predictedRemainingDays, RM_PER_DAY } from "./state.js";
+import { state, loadModels, petProbs, predictedRemainingDays, RM_PER_DAY, saveChains } from "./state.js";
 import { newChain, applyMatch } from "./pay/match.js";
 import { isDuplicate } from "./ml/dupguard.js";
 
@@ -183,6 +183,7 @@ async function vPay() {
     if (!chain) { chain = newChain("donor-" + Math.random().toString(36).slice(2, 8)); state.chains.set(chain.id, chain); }
     const donor = "donor-" + Math.random().toString(36).slice(2, 8);
     const m = applyMatch(chain, donor, ctx.amountRM);
+    saveChains();
     if (m > 0) await state.ledger.append({ type: "match", petId: ctx.petId, shelterId: pet.RescuerID || "shelter", amountRM: m, days: m / RM_PER_DAY });
     msg.innerHTML = `<p class="ok big">✓ funded ${days.toFixed(1)} days${m ? ` + RM ${m} matched` : ""}</p>
       <button id="card">create my TwinCard →</button>

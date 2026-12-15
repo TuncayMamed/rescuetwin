@@ -8,15 +8,21 @@ import { remaining } from "./ml/waitmath.js";
 export const RM_PER_DAY = 10;      // shelter-set daily care cost (assumption, configurable)
 export const MATCH_POOL = { perDonorRM: 50, perChainRM: 500 };
 
+const CHAIN_KEY = "rescuetwin.chains.v1";
+
 export const state = {
   ledger: new Ledger(),
   provider: new SimulatedProvider({ pct: 0.015, flat: 0.5 }),
   gbm: null, calib: null, galleryManifest: null,
   pets: new Map(),          // petId -> enriched meta {..,p:[5],daysFunded,daysListed}
-  chains: new Map(),        // chainId -> chain
+  chains: new Map(JSON.parse(localStorage.getItem(CHAIN_KEY) || "[]")),
   pendingTwin: null,        // {emb128, gate, imgBitmap}
   ready: false,
 };
+
+export function saveChains() {
+  localStorage.setItem(CHAIN_KEY, JSON.stringify([...state.chains.entries()]));
+}
 
 export async function loadModels() {
   if (state.ready) return;
