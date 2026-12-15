@@ -6,7 +6,7 @@ import json, os, sys, glob, hashlib, subprocess
 def pip(*pkgs):
     subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", *pkgs])
 
-for mod, pkg in [("onnxruntime", "onnxruntime"), ("onnx", "onnx")]:
+for mod, pkg in [("onnxruntime", "onnxruntime"), ("onnx", "onnx"), ("onnxscript", "onnxscript")]:
     try:
         __import__(mod)
     except ImportError:

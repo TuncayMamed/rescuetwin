@@ -1,1 +1,1 @@
-{"dim": 128, "scale": 0.01, "species": [{"species": "dog", "file": "dog.emb.bin", "n": 0, "dim": 128}, {"species": "cat", "file": "cat.emb.bin", "n": 0, "dim": 128}]}
+{"dim": 128, "scale": 0.0061631337739527225, "species": [{"species": "dog", "file": "dog.emb.bin", "n": 1000, "dim": 128}, {"species": "cat", "file": "cat.emb.bin", "n": 1000, "dim": 128}]}

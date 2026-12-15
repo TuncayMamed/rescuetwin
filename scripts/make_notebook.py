@@ -24,7 +24,7 @@ code("""import json, os, re, sys, glob, hashlib, subprocess, itertools
 
 def pip(*pkgs):
     subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", *pkgs])
-for mod, pkg in [("lightgbm","lightgbm"),("onnxruntime","onnxruntime"),("onnx","onnx")]:
+for mod, pkg in [("lightgbm","lightgbm"),("onnxruntime","onnxruntime"),("onnx","onnx"),("onnxscript","onnxscript")]:
     try: __import__(mod)
     except ImportError: pip(pkg)
 

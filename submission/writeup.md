@@ -16,7 +16,7 @@ If a sponsored pet is adopted early, leftover days **roll over** to the longest-
 
 Honesty about signal: OOF quadratic-weighted kappa is 0.31 — AdoptionSpeed is genuinely noisy — which is exactly why the UI sells *ranges* and *units* ("~41 days × RM 10") rather than a single prediction. All splits are `StratifiedGroupKFold` on `RescuerID`, so no rescuer's kennel leaks across folds.
 
-**Twin retrieval.** Rather than train a contrastive model, we validate that ImageNet features already separate look-alikes: L2-normalized MobileNetV3 features → PCA-128 → cosine, evaluated as same-species P@5 on the held-out split (≈0.99 vs the 0.57 species prior; same-primary-color P@5 ≈0.6, a much harder visual task). The gallery ships as two int8-quantized shards (~1k pets/species, ~128 KB each) ranked by a brute-force dot product in ~1 ms.
+**Twin retrieval.** Rather than train a contrastive model, we validate that ImageNet features already separate look-alikes: L2-normalized MobileNetV3 features → PCA-128 (82% variance) → cosine, evaluated on the held-out split — **same-species P@5 = 0.968** (vs the 0.57 species prior) and same-primary-color P@5 = 0.524, a much harder visual task. The ImageNet dog/cat gate scores the same forward pass (mean p(pet) = 0.63 on real listings). The gallery ships as two int8-quantized shards (1k pets/species, ~128 KB each) ranked by a brute-force dot product in ~1 ms.
 
 **Everything runs in the browser.** The LightGBM model is re-implemented as a ~200-line JSON tree walker verified to bit-exact parity (max error 0.0 on a golden set) — there is no inference server anywhere in the architecture.
 

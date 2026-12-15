@@ -42,7 +42,7 @@ export function petGate(logits) {
   const p = softmax(Array.from(logits));
   const sum = (a, b) => p.slice(a, b + 1).reduce((x, y) => x + y, 0);
   const dog = sum(...DOG), cat = sum(...CAT);
-  return { dog, cat, isPet: dog + cat >= 0.5, species: dog >= cat ? "dog" : "cat" };
+  return { dog, cat, isPet: dog + cat >= 0.35, species: dog >= cat ? "dog" : "cat" };
 }
 
 // -> {emb128: Float32Array, gate, feat960} — PCA applied in retrieval.js caller.
