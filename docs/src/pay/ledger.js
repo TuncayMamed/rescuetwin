@@ -41,7 +41,7 @@ export class Ledger {
     const t = { donatedRM: 0, matchedRM: 0, real: 0, synthetic: 0, daysFunded: 0 };
     for (const e of this.entries) {
       if (e.type === "donation") { t.donatedRM += e.amountRM; t.daysFunded += e.days || 0; }
-      if (e.type === "match") t.matchedRM += e.amountRM;
+      if (e.type === "match") { t.matchedRM += e.amountRM; t.daysFunded += e.days || 0; }
       if (e.synthetic) t.synthetic++; else t.real++;
     }
     return t;

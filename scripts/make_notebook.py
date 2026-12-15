@@ -125,7 +125,7 @@ T = float(res.x); oof_temp = softmax_T(oof, T)
 print(f"temperature T={T:.3f} -> dev logloss {res.fun:.4f} (uncal {oof_ll:.4f})")
 
 iso = [IsotonicRegression(out_of_bounds="clip").fit(oof_temp[:, k], (y_dev == k)) for k in range(5)]
-oof_iso = np.column_stack([r.predict(oof_temp[:, k]) for r in iso])
+oof_iso = np.column_stack([iso[k].predict(oof_temp[:, k]) for k in range(5)])
 oof_iso /= oof_iso.sum(1, keepdims=True)
 print(f"isotonic dev logloss {log_loss(y_dev, oof_iso):.4f}")
 

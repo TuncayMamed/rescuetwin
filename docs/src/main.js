@@ -54,7 +54,7 @@ async function vHome() {
     try {
       await loadEmbed();
       work.innerHTML = `<span class="spin"></span> finding twins…`;
-      const r = await embed(f);
+      const [r] = await Promise.all([embed(f), loadGallery()]);
       if (!r.gate.isPet) { work.innerHTML = `<span class="err">We can't see a cat or dog in that photo — try another. (dogs & cats only)</span>`; return; }
       const emb128 = applyPca(r.feat960);
       state.pendingTwin = { emb128, gate: r.gate, file: f };
@@ -247,7 +247,7 @@ async function vAdd() {
     let photoAmt = f ? 1 : 0, dup = false, gate = null;
     if (f) {
       await loadEmbed();
-      const r = await embed(f);
+      const [r] = await Promise.all([embed(f), loadGallery()]);
       gate = r.gate;
       dup = await isDuplicate(applyPca(r.feat960), r.gate.species);
     }

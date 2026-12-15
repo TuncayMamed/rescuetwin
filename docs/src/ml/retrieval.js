@@ -10,6 +10,10 @@ export async function loadGallery(base = "gallery/") {
   return manifest;
 }
 
+async function ensureLoaded() {
+  if (!manifest || !pca) await loadGallery();
+}
+
 async function loadShard(species) {
   if (shards[species]) return shards[species];
   const sp = manifest.species.find((s) => s.species === species);
@@ -22,6 +26,7 @@ async function loadShard(species) {
 }
 
 export function applyPca(feat960) {
+  if (!pca) throw new Error("call loadGallery() first");
   const d = new Float32Array(128);
   for (let k = 0; k < 128; k++) {
     let a = 0;
@@ -34,6 +39,7 @@ export function applyPca(feat960) {
 
 // topK twins in a species shard; returns [{meta, sim, pctRank}]
 export async function topK(emb128, species, k = 3) {
+  await ensureLoaded();
   const { emb, meta, scale, n } = await loadShard(species);
   const sims = new Float32Array(n);
   for (let i = 0; i < n; i++) {
