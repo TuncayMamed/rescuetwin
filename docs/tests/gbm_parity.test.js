@@ -1,4 +1,5 @@
 // node tests/gbm_parity.test.js — JS tree walker vs Python golden outputs.
+import assert from "node:assert/strict";
 // golden.json: input rows (raw ints, null=NaN), raw margins, calibrated probs.
 import { readFileSync } from "node:fs";
 import { GbmMulticlass } from "../src/ml/gbm.js";
@@ -24,7 +25,7 @@ console.log(`gbm parity: raw maxErr=${maxErr.toExponential(3)} calib maxErr=${ma
 if (maxErr > 1e-6 || maxCalErr > 1e-4) process.exit(1);
 
 const p = [0, 0, 1, 0, 0];
-console.assert(Math.abs(remaining(p, 0) - 19.5) < 0.1, "remaining single-bucket");
+assert(Math.abs(remaining(p, 0) - 19.5) < 0.1, "remaining single-bucket");
 const r = waitRange([0.1, 0.3, 0.3, 0.2, 0.1], 0);
-console.assert(r.p10 <= r.p50 && r.p50 <= r.p90, "quantile order");
+assert(r.p10 <= r.p50 && r.p50 <= r.p90, "quantile order");
 console.log("waitmath OK");

@@ -4,11 +4,16 @@
 const DOG = [151, 268], CAT = [281, 285]; // ImageNet class ranges
 const MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225];
 
-let session = null;
-export async function loadEmbed(modelUrl = "models/mobilenetv3_224_fp32.onnx") {
-  ort.env.wasm.numThreads = 1;
-  session = await ort.InferenceSession.create(modelUrl, { executionProviders: ["wasm"] });
-  return session;
+let session = null, sessionP = null;
+export function loadEmbed(modelUrl = "models/mobilenetv3_224_fp32.onnx") {
+  if (!sessionP) {
+    ort.env.wasm.numThreads = 1;
+    ort.env.wasm.wasmPaths = "lib/ort/";
+    sessionP = ort.InferenceSession.create(modelUrl, { executionProviders: ["wasm"] })
+      .then((s) => (session = s))
+      .catch((e) => { sessionP = null; throw e; });
+  }
+  return sessionP;
 }
 
 // Decode -> 224x224 center-crop tensor (resize 256 short side first).
@@ -19,6 +24,8 @@ async function decodeToTensor(fileOrBlob) {
   const cv = document.createElement("canvas");
   cv.width = 224; cv.height = 224;
   const ctx = cv.getContext("2d", { willReadFrequently: true });
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, 224, 224); // transparent pixels -> white, not black
+  ctx.imageSmoothingQuality = "high";
   ctx.drawImage(bmp, (w - 224) / -2, (h - 224) / -2, w, h);
   const { data } = ctx.getImageData(0, 0, 224, 224);
   const f32 = new Float32Array(3 * 224 * 224);

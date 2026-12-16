@@ -1,6 +1,6 @@
 // Service worker: offline-first for static shell, cache-first for models/gallery.
-const SHELL = "rescuetwin-shell-v3";
-const ASSETS = "rescuetwin-assets-v3";
+const SHELL = "rescuetwin-shell-v4";
+const ASSETS = "rescuetwin-assets-v4";
 const BASE = self.location.pathname.replace(/sw\.js$/, ""); // scope dir, e.g. /rescuetwin/
 const SHELL_FILES = [
   "./", "./index.html", "./manifest.webmanifest", "./icons/icon-192.png",
@@ -27,23 +27,20 @@ self.addEventListener("fetch", (e) => {
   // cache-first: models, gallery, vendored libs (immutable)
   const rel = url.pathname.startsWith(BASE) ? url.pathname.slice(BASE.length) : url.pathname;
   if (/^(models|gallery|lib)\//.test(rel)) {
-    e.respondWith(
-      caches.open(ASSETS).then(async (c) => {
-        const hit = await c.match(e.request);
-        if (hit) return hit;
-        const res = await fetch(e.request);
-        if (res.ok) c.put(e.request, res.clone());
-        return res;
-      })
-    );
+    e.respondWith((async () => {
+      const hit = await caches.match(e.request); // SHELL precache counts too (lib/*)
+      if (hit) return hit;
+      const res = await fetch(e.request);
+      if (res.status === 200) e.waitUntil(caches.open(ASSETS).then((c) => c.put(e.request, res.clone())));
+      return res;
+    })());
     return;
   }
   // network-first for everything else (src/*.js, html) — shell-cache fallback offline
   e.respondWith(
     fetch(e.request)
       .then((res) => {
-        const clone = res.clone();
-        caches.open(SHELL).then((c) => c.put(e.request, clone));
+        if (res.status === 200) e.waitUntil(caches.open(SHELL).then((c) => c.put(e.request, res.clone())));
         return res;
       })
       .catch(() => caches.open(SHELL).then((c) =>

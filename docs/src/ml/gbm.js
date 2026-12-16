@@ -14,18 +14,19 @@ function evalNode(node, vals) {
     const mt = node.missing_type;
     let goLeft;
     if (node.decision_type === "==") {
-      if (isNaN) {
-        v = 0;
-        if (mt === "NaN" || mt === "Zero") { node = node.default_left ? node.left_child : node.right_child; continue; }
-      }
+      // LightGBM CategoricalDecision: NaN and negative values always go right;
+      // real values are truncated to int before the set check.
+      if (isNaN || v < 0) { node = node.right_child; continue; }
       const set = String(node.threshold).split("||").map(Number);
-      goLeft = set.includes(v);
+      goLeft = set.includes(Math.trunc(v));
     } else {
       if (isNaN) {
         if (mt === "NaN") { node = node.default_left ? node.left_child : node.right_child; continue; }
         v = 0;
-        if (mt === "Zero") { node = node.default_left ? node.left_child : node.right_child; continue; }
       }
+      // LightGBM NumericDecision: under missing_type "Zero" a real 0 (|v|<=1e-35)
+      // is also missing and follows the default branch.
+      if (mt === "Zero" && Math.abs(v) <= 1e-35) { node = node.default_left ? node.left_child : node.right_child; continue; }
       goLeft = v <= node.threshold;
     }
     node = goLeft ? node.left_child : node.right_child;

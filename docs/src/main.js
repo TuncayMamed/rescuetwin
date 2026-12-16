@@ -5,20 +5,24 @@ import { GbmMulticlass } from "./ml/gbm.js";
 import { applyCalibration } from "./ml/calib.js";
 import { remaining, waitRange, campaignTarget } from "./ml/waitmath.js";
 import { drawTwinCard, shareCard } from "./card/twincard.js";
-import { state, loadModels, petProbs, predictedRemainingDays, RM_PER_DAY, saveChains } from "./state.js";
-import { newChain, applyMatch } from "./pay/match.js";
+import { state, loadModels, petProbs, predictedRemainingDays, RM_PER_DAY, saveChains, resetDemo } from "./state.js";
+import { newChain, applyMatch, MATCH } from "./pay/match.js";
 import { isDuplicate } from "./ml/dupguard.js";
 
 const app = document.getElementById("app");
 const BREEDS = await fetch("models/breeds.json").then(r=>r.json()).catch(()=>({}));
-const STATES = {41326:"Selangor",41327:"Kuala Lumpur",41330:"Johor",41332:"Kedah",41335:"Kelantan",41336:"Melaka",41342:"Negeri Sembilan",41345:"Pahang",41361:"Penang",41401:"Perak",41415:"Perlis",41324:"Pulau Pinang",41425:"Sabah",41467:"Sarawak",41469:"Terengganu",41427:"Labuan"};
+// PetFinder StateLabels.csv — code -> name (verified against the dataset)
+const STATES = {41336:"Johor",41325:"Kedah",41367:"Kelantan",41401:"Kuala Lumpur",41415:"Labuan",41324:"Melaka",41332:"Negeri Sembilan",41335:"Pahang",41330:"Perak",41380:"Perlis",41327:"Pulau Pinang",41345:"Sabah",41342:"Sarawak",41326:"Selangor",41361:"Terengganu"};
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const petThumb = (id) => `gallery/thumbs/${id}.webp`;
 const nav = (h) => (location.hash = h);
 const fmtRM = (x) => "RM " + (+x).toFixed(2).replace(/\.00$/, "");
 
-function view(html) { app.innerHTML = html; window.scrollTo(0, 0); }
+function view(html, { keepScroll = false } = {}) {
+  app.innerHTML = html;
+  if (!keepScroll) window.scrollTo(0, 0);
+}
 
 // ---------- home / upload ----------
 async function vHome() {
@@ -51,9 +55,15 @@ async function vHome() {
   const file = document.getElementById("file"), drop = document.getElementById("drop"), work = document.getElementById("work");
   const go = async (f) => {
     if (!f) return;
+    file.value = ""; // allow re-selecting the same file after an error
     work.innerHTML = `<span class="spin"></span> loading model…`;
     try {
       await loadEmbed();
+    } catch (e) {
+      work.innerHTML = `<span class="err">Couldn't load the photo model (${esc(e.message)}). Check connection and retry.</span>`;
+      return;
+    }
+    try {
       work.innerHTML = `<span class="spin"></span> finding twins…`;
       const [r] = await Promise.all([embed(f), loadGallery()]);
       if (!r.gate.isPet) {
@@ -125,6 +135,7 @@ async function vTwin() {
       <div class="card"><button class="ghost" onclick="location.hash='#/'">try another photo</button></div>`);
     document.querySelectorAll(".twin").forEach((el) => (el.onclick = () => {
       tw.pct = +el.dataset.pct;
+      tw.petId = el.dataset.pet; // key the match claim to this pet
       nav("#/pet/" + el.dataset.pet);
     }));
     document.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => render(b.dataset.mode)));
@@ -133,7 +144,7 @@ async function vTwin() {
 }
 
 // ---------- pet / campaign page ----------
-async function vPet(id) {
+async function vPet(id, keepScroll = false) {
   const pet = state.pets.get(id);
   if (!pet) return nav("#/");
   const p = petProbs(pet);
@@ -169,13 +180,13 @@ async function vPet(id) {
     <label>demo only — simulate time passing (updates the conditional estimate, changes nothing else)</label>
     <input type="range" id="days" min="0" max="120" value="${pet.daysListed}">
     <span id="dval" class="mut">${pet.daysListed} days listed</span>
-  </div>`);
+  </div>`, { keepScroll });
   const daysEl = document.getElementById("days");
   daysEl.oninput = (e) => {
     pet.daysListed = +e.target.value;
     document.getElementById("dval").textContent = `${pet.daysListed} days listed`;
   };
-  daysEl.onchange = () => vPet(id); // full re-render only on release (keeps drag smooth)
+  daysEl.onchange = () => vPet(id, true); // full re-render only on release (keeps drag smooth)
   document.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => {
     state.payCtx = { petId: id, amountRM: +b.dataset.rm };
     nav("#/pay");
@@ -194,7 +205,7 @@ async function vPay() {
   <div class="card"><div class="big">Checkout — SIMULATED</div>
     <p>${fmtRM(ctx.amountRM)} → ${days.toFixed(1)} care-days for <b>${esc(pet.Name || ctx.petId)}</b></p>
     <table><tr><td>donation</td><td>${fmtRM(ctx.amountRM)}</td></tr>
-      <tr><td>gateway fee (est., FPX-style)</td><td>- ${fmtRM(fee)} <span class="mut">(${(100 * fee / ctx.amountRM).toFixed(1)}% eff.)</span></td></tr>
+      <tr><td>gateway fee (est., FPX-style)</td><td>- ${fmtRM(fee)} <span class="mut">(${(100 * fee / ctx.amountRM).toFixed(1)}% eff. — demo assumes the platform absorbs it, so the full amount funds care days)</span></td></tr>
       <tr><td>net to shelter</td><td><b>${fmtRM(ctx.amountRM - fee)}</b></td></tr>
       <tr><td>sponsor match (1:1)</td><td class="ok">+ up to ${fmtRM(ctx.amountRM)}</td></tr></table>
     <p class="mut">funds pool to the verified shelter care fund · rollover disclosed at checkout</p>
@@ -227,10 +238,16 @@ async function vPay() {
     await state.ledger.append({ type: "donation", petId: ctx.petId, shelterId: pet.RescuerID || "shelter", amountRM: ctx.amountRM, days, fee: s.feeRM });
     // match chain — stable donor identity (per-donor cap) + pool match credited as days
     let chain = ref ? state.chains.get(ref) : null;
-    if (!chain) { chain = newChain(state.donorId); state.chains.set(chain.id, chain); }
-    const m = applyMatch(chain, state.donorId, ctx.amountRM);
+    if (ref && !chain) chain = { ...newChain(state.donorId), id: ref }; // friend opened the link on another device — keep the chain id
+    if (!chain && state.lastChainId) chain = state.chains.get(state.lastChainId); // same donor keeps one chain (caps persist)
+    if (!chain) chain = newChain(state.donorId);
+    state.chains.set(chain.id, chain);
+    // per-donor cap must hold across ALL of this donor's chains, not just this one
+    const usedAll = [...state.chains.values()].reduce((a, c) => a + ((c.donorMatch || {})[state.donorId] || 0), 0);
+    const m = applyMatch(chain, state.donorId, Math.min(ctx.amountRM, Math.max(0, MATCH.poolCapPerDonorRM - usedAll)));
     saveChains();
     pet.daysFunded += days + m / RM_PER_DAY;
+    pet.fundedAt ??= pet.daysListed;
     if (m > 0) await state.ledger.append({ type: "match", petId: ctx.petId, shelterId: pet.RescuerID || "shelter", amountRM: m, days: m / RM_PER_DAY });
     state.lastChainId = chain.id;
     state.payCtx = null;
@@ -250,30 +267,39 @@ async function vCard(id) {
   const pet = state.pets.get(id);
   if (!pet) return nav("#/");
   const tw = state.pendingTwin;
+  const myTw = tw?.petId === id ? tw : null; // match claim only applies to the pet it was made for
   view(`${tourBar(3, "your TwinCard — the shareable receipt carrying the referral QR. Try share/download.")}
   <div class="card"><div class="big">Your TwinCard</div><div id="cw"><span class="spin"></span></div></div>`);
   state.tour = 0; // tour ends on the card
   const cv = document.createElement("canvas");
   let userBmp;
   try {
-    if (tw?.file) userBmp = await createImageBitmap(tw.file);
+    if (myTw?.file) userBmp = await createImageBitmap(myTw.file);
     else { userBmp = new Image(); userBmp.src = petThumb(id); await userBmp.decode(); }
   } catch { userBmp = new Image(); }
   const p = petProbs(pet);
-  await drawTwinCard(cv, {
-    userImg: userBmp, twinThumbUrl: petThumb(id),
-    twin: { name: pet.Name || "Unnamed", p, daysListed: pet.daysListed, pctRank: tw?.pct ?? null },
-    fundedDays: Math.round(pet.daysFunded), targetDays: Math.round(remaining(p, pet.daysListed)),
-    chainUrl: location.origin + location.pathname + "#/pet/" + id + "?ref=" + (state.lastChainId || "demo"),
-  });
-  document.getElementById("cw").innerHTML = "";
+  try {
+    await drawTwinCard(cv, {
+      userImg: userBmp, twinThumbUrl: petThumb(id),
+      twin: { name: pet.Name || "Unnamed", p, daysListed: pet.daysListed, pctRank: myTw?.pct ?? null },
+      fundedDays: Math.round(pet.daysFunded), targetDays: Math.round(remaining(p, pet.daysListed)),
+      chainUrl: location.origin + location.pathname + "#/pet/" + id + "?ref=" + (state.lastChainId || "demo"),
+    });
+  } catch (e) {
+    const cw0 = document.getElementById("cw");
+    if (cw0) cw0.innerHTML = `<span class="err">Couldn't draw the card (${esc(e.message)})</span>`;
+    return;
+  }
+  const cw = document.getElementById("cw");
+  if (!cw) return; // user navigated away while drawing
+  cw.innerHTML = "";
   cv.style.maxWidth = "420px"; cv.style.width = "100%";
-  document.getElementById("cw").appendChild(cv);
+  cw.appendChild(cv);
   const btn = document.createElement("button");
   btn.textContent = "share / download";
   btn.style.marginTop = "12px";
   btn.onclick = () => shareCard(cv);
-  document.getElementById("cw").appendChild(btn);
+  cw.appendChild(btn);
 }
 
 // ---------- rescuer add-pet ----------
@@ -319,7 +345,7 @@ async function vAdd() {
     };
     const p = applyCalibration(state.gbm.raw(row), state.calib);
     const r = waitRange(p, 0);
-    const wk = (x) => `${Math.round(x / 7)} wk`;
+    const wk = (x) => (x >= 14 ? `${Math.round(x / 7)} wk` : `${Math.max(1, Math.round(x))} d`);
     document.getElementById("out").innerHTML = `
       <div class="card" style="border-color:${dup ? "var(--err)" : "var(--ok)"}">
         ${dup ? `<p class="err"><b>⚠ possible duplicate photo</b> — similarity over threshold. Campaign held for review.</p>` : ""}
@@ -352,15 +378,23 @@ async function vGallery() {
     const pet = state.pets.get(b.dataset.adopt);
     if (!pet || pet.adopted) return; // idempotent
     pet.adopted = true;
-    // rollover: only unspent funded balance rolls (funded days already consumed by the stay don't)
-    const left = Math.max(0, pet.daysFunded - Math.min(pet.daysFunded, pet.daysListed));
+    await state.ledger.append({ type: "adoption", petId: pet.PetID, shelterId: pet.RescuerID || "shelter", amountRM: 0 });
+    // rollover: only days funded but not yet consumed by the stay roll over.
+    // Consumption = listing days elapsed SINCE first funding (fundedAt), not total listing age.
+    const consumed = Math.max(0, pet.daysListed - (pet.fundedAt ?? pet.daysListed));
+    const left = Math.max(0, pet.daysFunded - consumed);
+    pet.daysFunded = Math.max(0, pet.daysFunded - left);
     if (left > 0) {
-      const next = [...state.pets.values()]
-        .filter((q) => !q.adopted && q.PetID !== pet.PetID && q.species === pet.species)
-        .sort((a, b2) => predictedRemainingDays(b2) - predictedRemainingDays(a))[0];
+      const cand = [...state.pets.values()].filter((q) => !q.adopted && q.PetID !== pet.PetID);
+      const byWait = (arr) => arr.sort((a, b2) => predictedRemainingDays(b2) - predictedRemainingDays(a))[0];
+      // promise says "same shelter" — prefer RescuerID, fall back to same species
+      const next = byWait(cand.filter((q) => q.RescuerID === pet.RescuerID)) || byWait(cand.filter((q) => q.species === pet.species));
       if (next) {
         next.daysFunded += left;
+        next.fundedAt ??= next.daysListed;
         await state.ledger.append({ type: "rollover", petId: next.PetID, fromPetId: pet.PetID, shelterId: pet.RescuerID || "shelter", amountRM: 0, days: left });
+      } else {
+        await state.ledger.append({ type: "rollover_unassigned", petId: null, fromPetId: pet.PetID, shelterId: pet.RescuerID || "shelter", amountRM: 0, days: left });
       }
     }
     vGallery();
@@ -389,7 +423,7 @@ async function vLedger() {
     const r = await state.ledger.verify();
     document.getElementById("vr").textContent = r.ok ? `✓ ${r.n} entries verified` : `✗ broken at ${r.at}`;
   };
-  document.getElementById("rst").onclick = () => { state.ledger.reset(); location.reload(); };
+  document.getElementById("rst").onclick = () => { resetDemo(); location.reload(); };
 }
 
 // ---------- method / costs ----------
@@ -436,7 +470,14 @@ async function route() {
   const [path, qs] = location.hash.slice(1).split("?");
   const ref = new URLSearchParams(qs || "").get("ref");
   if (ref) state.refChain = ref;
-  if (!state.ready) { view(`<div class="card"><span class="spin"></span> loading models…</div>`); await loadModels(); }
+  if (!state.ready) {
+    view(`<div class="card"><span class="spin"></span> loading models…</div>`);
+    try { await loadModels(); }
+    catch (e) {
+      view(`<div class="card"><span class="err">Couldn't load the gallery models (${esc(e.message)}). Check your connection and reload.</span></div>`);
+      return;
+    }
+  }
   if (path.startsWith("/pet/")) return vPet(path.slice(5));
   if (path.startsWith("/card/")) return vCard(path.slice(6));
   (routes[path] || vHome)();

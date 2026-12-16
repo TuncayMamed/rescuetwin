@@ -26,11 +26,11 @@ export function matchAmount(chain, donorId, amountRM, now = Date.now()) {
 
 export function applyMatch(chain, donorId, amountRM, now = Date.now()) {
   const m = matchAmount(chain, donorId, amountRM, now);
+  chain.lastTs = now; // a donation is activity even when a cap blocks the match
   if (m > 0) {
     chain.matchedRM += m;
     (chain.donorMatch ||= {})[donorId] = used0(chain, donorId) + m;
     if (!chain.donors.includes(donorId)) { chain.donors.push(donorId); chain.depth += 1; }
-    chain.lastTs = now;
   }
   return m;
 }

@@ -9,9 +9,10 @@ export async function drawTwinCard(canvas, { userImg, twinThumbUrl, twin, funded
 
   const twinImg = new Image();
   twinImg.src = twinThumbUrl;
-  await twinImg.decode();
+  await twinImg.decode().catch(() => {}); // a 404 thumb must not hang the card
 
   const cover = (img, x, y, w, h) => {
+    if (!img.width || !img.height) return;
     const s = Math.max(w / img.width, h / img.height);
     const iw = img.width * s, ih = img.height * s;
     ctx.drawImage(img, x + (w - iw) / 2, y + (h - ih) / 2, iw, ih);
@@ -27,33 +28,36 @@ export async function drawTwinCard(canvas, { userImg, twinThumbUrl, twin, funded
 
   ctx.fillStyle = "#fff";
   ctx.font = "bold 64px system-ui, sans-serif";
-  ctx.fillText(`${twin.name} — my RescueTwin`, 60, 1180);
+  ctx.fillText(`${twin.name} — my RescueTwin`, 60, 1180, 720); // QR sits at x>=830
   ctx.font = "44px system-ui, sans-serif";
   const r = waitRange(twin.p, twin.daysListed || 0);
   const wk = (x) => (x >= 14 ? `${Math.round(x / 7)}wk` : `${Math.max(1, Math.round(x))}d`);
-  ctx.fillText(`est. wait: ${wk(r.p10)}–${wk(r.p90)} · ${fundedDays}/${targetDays} days funded`, 60, 1250);
-  if (twin.pctRank != null) ctx.fillText(`visual match: top ${twin.pctRank}%`, 60, 1310);
+  ctx.fillText(`est. wait: ${wk(r.p10)}–${wk(r.p90)} · ${fundedDays}/${targetDays} days funded`, 60, 1250, 720);
+  if (twin.pctRank != null) ctx.fillText(`visual match: top ${twin.pctRank}%`, 60, 1310, 720);
 
   const qr = new Image();
   qr.src = qrPng(chainUrl, 200);
   await qr.decode().catch(() => {});
-  ctx.drawImage(qr, 830, 1140, 190, 190);
+  ctx.imageSmoothingEnabled = false; // crisp modules, no anti-aliased seams
+  if (qr.width) ctx.drawImage(qr, 860 - qr.width / 2, 1220 - qr.height / 2); // centered in the 830-1020 band
   return canvas;
 }
 
-// minimal QR via vendored qrcode-generator -> dataURL (drawn to temp canvas)
+// minimal QR via vendored qrcode-generator -> dataURL (drawn to temp canvas).
+// Integer cells + 4-module quiet zone — scanners reject edge-to-edge codes.
 export function qrPng(text, size) {
   const q = qrcode(0, "M");
   q.addData(text); q.make();
+  const n = q.getModuleCount(), quiet = 4, total = n + 2 * quiet;
+  const cell = Math.max(1, Math.floor(size / total));
   const c = document.createElement("canvas");
-  const n = q.getModuleCount(); c.width = c.height = size;
+  c.width = c.height = cell * total;
   const ctx = c.getContext("2d");
-  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
   ctx.fillStyle = "#000";
-  const cell = size / n;
   for (let r = 0; r < n; r++)
     for (let col = 0; col < n; col++)
-      if (q.isDark(r, col)) ctx.fillRect(col * cell, r * cell, cell, cell);
+      if (q.isDark(r, col)) ctx.fillRect((col + quiet) * cell, (r + quiet) * cell, cell, cell);
   return c.toDataURL();
 }
 

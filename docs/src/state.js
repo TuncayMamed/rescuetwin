@@ -21,23 +21,36 @@ function stableDonorId() {
   } catch { return "donor-anon"; }
 }
 
+const storedChains = (() => { const v = loadJSON(CHAIN_KEY, []); return Array.isArray(v) ? v : []; })();
+
 export const state = {
   ledger: new Ledger(),
   provider: new SimulatedProvider({ pct: 0.015, flat: 0.5 }),
   gbm: null, calib: null, galleryManifest: null,
-  pets: new Map(),          // petId -> enriched meta {..,p:[5],daysFunded,daysListed}
-  chains: new Map(loadJSON(CHAIN_KEY, [])),
+  pets: new Map(),          // petId -> enriched meta {..,p:[5],daysFunded,daysListed,fundedAt}
+  chains: new Map(storedChains),
   donorId: stableDonorId(), // one simulated identity per browser (per-donor caps depend on it)
-  pendingTwin: null,        // {emb128, gate, file, pct}
+  pendingTwin: null,        // {emb128, gate, file, pct, petId}
   refChain: null, payCtx: null, lastChainId: null, tour: 0,
   ready: false,
 };
 
 export function saveChains() {
-  localStorage.setItem(CHAIN_KEY, JSON.stringify([...state.chains.entries()]));
+  try { localStorage.setItem(CHAIN_KEY, JSON.stringify([...state.chains.entries()])); } catch {}
 }
 
-export async function loadModels() {
+export function resetDemo() {
+  state.ledger.reset();
+  state.chains.clear();
+  try { localStorage.removeItem(CHAIN_KEY); } catch {}
+}
+
+export const loadModels = (() => {
+  let p = null;
+  return () => (p ||= _loadModels());
+})();
+
+async function _loadModels() {
   if (state.ready) return;
   const [gbmJ, calJ, galJ, probsJ] = await Promise.all([
     fetch("models/gbm.json").then((r) => r.json()),
@@ -59,7 +72,21 @@ export async function loadModels() {
         daysListed: Math.floor(Math.random() * 60),   // demo slider default; prod = real listing age
         species: sp.species,
         adopted: false,
+        fundedAt: null,                              // daysListed at first funding (for rollover consume math)
       });
+    }
+  }
+  // replay the persisted ledger so funded days / adoptions survive a reload
+  for (const e of state.ledger.entries) {
+    const p = e.petId && state.pets.get(e.petId);
+    if (e.type === "donation" || e.type === "match") {
+      if (p) { p.daysFunded += e.days || 0; p.fundedAt ??= p.daysListed; }
+    } else if (e.type === "rollover") {
+      if (p) { p.daysFunded += e.days || 0; p.fundedAt ??= p.daysListed; }
+      const f = state.pets.get(e.fromPetId);
+      if (f) { f.daysFunded = Math.max(0, f.daysFunded - (e.days || 0)); }
+    } else if (e.type === "adoption") {
+      if (p) p.adopted = true;
     }
   }
   state.ready = true;
