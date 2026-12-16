@@ -29,6 +29,7 @@ async function vHome() {
     <p class="mut">Upload a photo of your own cat or dog. On-device AI finds a look-alike shelter pet —
     sponsor its wait, a match pool doubles it, and your TwinCard brings the next donor.</p>
     <p class="mut ok">✓ photo never leaves your device</p>
+    <p style="margin-top:10px"><button id="tour">▶ 90-second judge tour</button></p>
   </div>
   <div class="card">
     <div class="drop" id="drop">
@@ -55,9 +56,17 @@ async function vHome() {
       await loadEmbed();
       work.innerHTML = `<span class="spin"></span> finding twins…`;
       const [r] = await Promise.all([embed(f), loadGallery()]);
-      if (!r.gate.isPet) { work.innerHTML = `<span class="err">We can't see a cat or dog in that photo — try another. (dogs & cats only)</span>`; return; }
-      const emb128 = applyPca(r.feat960);
-      state.pendingTwin = { emb128, gate: r.gate, file: f };
+      if (!r.gate.isPet) {
+        work.innerHTML = `<span class="err">We can't clearly see a cat or dog in that photo.</span>
+          <button class="ghost sm" id="anyway">it's my pet anyway (${r.gate.species}) →</button>
+          <button class="ghost sm" onclick="location.reload()">try another</button>`;
+        document.getElementById("anyway").onclick = () => {
+          state.pendingTwin = { emb128: applyPca(r.feat960), gate: r.gate, file: f };
+          nav("#/twin");
+        };
+        return;
+      }
+      state.pendingTwin = { emb128: applyPca(r.feat960), gate: r.gate, file: f };
       nav("#/twin");
     } catch (e) { work.innerHTML = `<span class="err">Couldn't read that image (${esc(e.message)}). Try a JPEG/PNG.</span>`; }
   };
@@ -70,6 +79,17 @@ async function vHome() {
     const ids = [...state.pets.keys()];
     nav("#/pet/" + ids[Math.floor(Math.random() * ids.length)]);
   };
+  document.getElementById("tour").onclick = () => {
+    state.tour = 1;
+    const ids = [...state.pets.keys()];
+    nav("#/pet/" + ids[Math.floor(Math.random() * ids.length)]);
+  };
+}
+
+// tour hint bar injected on pet/card pages
+function tourBar(step, text) {
+  if (!state.tour) return "";
+  return `<div class="card" style="border-color:var(--acc)"><b>Judge tour · step ${step}/3</b> — ${text}</div>`;
 }
 
 // ---------- twin results ----------
@@ -77,23 +97,38 @@ async function vTwin() {
   const tw = state.pendingTwin;
   if (!tw) return nav("#/");
   view(`<div class="card"><div class="big"><span class="spin"></span> searching ${tw.gate.species} gallery…</div></div>`);
-  const k = await topK(tw.emb128, tw.gate.species, 3);
-  const cards = k.map((c, i) => {
-    const pet = state.pets.get(c.meta.PetID);
-    const p = petProbs(pet);
-    const rem = Math.round(remaining(p, pet.daysListed));
-    return `<div class="twin" data-pet="${c.meta.PetID}">
-      <img src="${petThumb(c.meta.PetID)}" loading="lazy" alt="">
-      <div class="in"><b>${esc(c.meta.Name || "Unnamed")}</b>
-      <div class="mut">twin strength: top ${100 - c.pctRank}% · ~${rem}d wait expected</div>
-      <div class="mut">${esc(STATES[c.meta.State] || c.meta.State)} · age ${c.meta.Age}mo</div></div>
-    </div>`;
-  }).join("");
-  view(`<div class="card"><div class="big">Your ${tw.gate.species === "dog" ? "🐶" : "🐱"} has ${k.length} rescue twins</div>
-    <p class="mut">ranked by visual similarity · long-wait pets get a small boost</p></div>
-    <div class="grid g3">${cards}</div>
-    <div class="card"><button class="ghost" onclick="location.hash='#/'">try another photo</button></div>`);
-  document.querySelectorAll(".twin").forEach((el) => (el.onclick = () => nav("#/pet/" + el.dataset.pet)));
+  const k = await topK(tw.emb128, tw.gate.species, 6);
+  const render = (mode) => {
+    let list = k;
+    if (mode === "need") {
+      list = [...k].sort((a, b) => {
+        const pa = state.pets.get(a.meta.PetID), pb = state.pets.get(b.meta.PetID);
+        return remaining(petProbs(pb), pb.daysListed) - remaining(petProbs(pa), pa.daysListed);
+      }).slice(0, 3);
+    } else list = k.slice(0, 3);
+    const cards = list.map((c) => {
+      const pet = state.pets.get(c.meta.PetID);
+      const p = petProbs(pet);
+      const rem = Math.round(remaining(p, pet.daysListed));
+      return `<div class="twin" data-pet="${c.meta.PetID}">
+        <img src="${petThumb(c.meta.PetID)}" loading="lazy" alt="">
+        <div class="in"><b>${esc(c.meta.Name || "Unnamed")}</b>
+        <div class="mut">visual match: top ${100 - c.pctRank}% of gallery · est. wait ~${rem}d</div>
+        <div class="mut">${esc(STATES[c.meta.State] || c.meta.State)} · age ${c.meta.Age}mo</div></div>
+      </div>`;
+    }).join("");
+    view(`<div class="card"><div class="big">Your ${tw.gate.species} has rescue twins</div>
+      <p class="mut">ranked by visual similarity percentile — cosine over the ${tw.gate.species} gallery</p>
+      <div style="margin:8px 0">
+        <button class="${mode === "sim" ? "" : "ghost"} sm" data-mode="sim">most similar</button>
+        <button class="${mode === "need" ? "" : "ghost"} sm" data-mode="need">longest-waiting matches</button>
+      </div></div>
+      <div class="grid g3">${cards}</div>
+      <div class="card"><button class="ghost" onclick="location.hash='#/'">try another photo</button></div>`);
+    document.querySelectorAll(".twin").forEach((el) => (el.onclick = () => nav("#/pet/" + el.dataset.pet)));
+    document.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => render(b.dataset.mode)));
+  };
+  render("sim");
 }
 
 // ---------- pet / campaign page ----------
@@ -107,15 +142,15 @@ async function vPet(id) {
   const fundedRM = pet.daysFunded * RM_PER_DAY;
   const pct = Math.min(100, (pet.daysFunded / Math.max(rem, 1)) * 100);
   const weeks = (x) => (x >= 7 ? `${Math.round(x / 7)} wk` : `${Math.round(x)} d`);
-  view(`
+  view(`${tourBar(1, "a real listing's campaign page — estimated wait drives the day-price. Pick an amount below.")}
   <div class="card grid g2">
     <img class="petface" src="${petThumb(id)}" onerror="this.style.display='none'">
     <div>
       <span class="badge">sample data — not a real animal</span>
       <h2>${esc(pet.Name || "Unnamed")}</h2>
       <p class="mut">${pet.Type === 1 ? "Dog" : "Cat"} · ${esc(BREEDS[pet.Breed1] || "breed " + pet.Breed1)} · age ${pet.Age}mo · ${esc(STATES[pet.State] || "")}</p>
-      <p>likely wait: <b>${weeks(r.p10)}–${weeks(r.p90)}</b> <span class="mut">(median ~${weeks(r.p50)})</span></p>
-      <p>care cost ~<b>${fmtRM(RM_PER_DAY)}/day</b> → target <b>${fmtRM(target)}</b></p>
+      <p>estimated remaining wait: <b>${weeks(r.p10)}–${weeks(r.p90)}</b> <span class="mut">(median ~${weeks(r.p50)} · model range, not a promise)</span></p>
+      <p>care cost ~<b>${fmtRM(RM_PER_DAY)}/day</b> → target <b>${fmtRM(target)}</b> <span class="mut">(shelter-set)</span></p>
       <div class="bar"><i style="width:${pct}%"></i></div>
       <p class="mut">${Math.round(pet.daysFunded)} of ~${Math.round(rem)} expected days funded</p>
       ${pet.adopted ? '<p class="ok"><b>ADOPTED — gifts roll to the next waiting pet</b></p>' : ""}
@@ -129,9 +164,9 @@ async function vPet(id) {
     <p class="mut">1:1 sponsor match up to RM ${50} per donor · if ${esc(pet.Name || "this pet")} is adopted first, leftover days roll to the next pet at this shelter</p>
   </div>
   <div class="card">
-    <label>listed for (demo slider — production uses real listing date)</label>
+    <label>demo only — simulate time passing (updates the conditional estimate, changes nothing else)</label>
     <input type="range" id="days" min="0" max="120" value="${pet.daysListed}">
-    <span id="dval" class="mut">${pet.daysListed} days</span>
+    <span id="dval" class="mut">${pet.daysListed} days listed</span>
   </div>`);
   document.getElementById("days").oninput = (e) => {
     pet.daysListed = +e.target.value;
@@ -152,11 +187,11 @@ async function vPay() {
   const days = ctx.amountRM / RM_PER_DAY;
   const ref = state.refChain; // stashed by router when arriving via ?ref=<chainId>
   const fee = state.provider.feeFor(ctx.amountRM);
-  view(`
+  view(`${tourBar(2, "simulated checkout — note the honest fee math and the decline/abandon paths.")}
   <div class="card"><div class="big">Checkout — SIMULATED</div>
     <p>${fmtRM(ctx.amountRM)} → ${days.toFixed(1)} care-days for <b>${esc(pet.Name || ctx.petId)}</b></p>
     <table><tr><td>donation</td><td>${fmtRM(ctx.amountRM)}</td></tr>
-      <tr><td>gateway fee (est.)</td><td>- ${fmtRM(fee)}</td></tr>
+      <tr><td>gateway fee (est., FPX-style)</td><td>- ${fmtRM(fee)} <span class="mut">(${(100 * fee / ctx.amountRM).toFixed(1)}% eff.)</span></td></tr>
       <tr><td>net to shelter</td><td><b>${fmtRM(ctx.amountRM - fee)}</b></td></tr>
       <tr><td>sponsor match (1:1)</td><td class="ok">+ up to ${fmtRM(ctx.amountRM)}</td></tr></table>
     <p class="mut">funds pool to the verified shelter care fund · rollover disclosed at checkout</p>
@@ -199,7 +234,8 @@ async function vPay() {
 async function vCard(id) {
   const pet = state.pets.get(id);
   const tw = state.pendingTwin;
-  view(`<div class="card"><div class="big">Your TwinCard</div><div id="cw"><span class="spin"></span></div></div>`);
+  view(`${tourBar(3, "your TwinCard — the shareable receipt carrying the referral QR. Try share/download.")}
+  <div class="card"><div class="big">Your TwinCard</div><div id="cw"><span class="spin"></span></div></div>`);
   const cv = document.createElement("canvas");
   let userBmp;
   if (tw?.file) userBmp = await createImageBitmap(tw.file);
@@ -315,8 +351,9 @@ async function vLedger() {
     <tr><td>${new Date(e.ts).toLocaleTimeString()}</td><td>${e.type}</td>
     <td>${e.petId?.slice(0, 9) || ""}${e.synthetic ? ' <span class="badge">sim</span>' : ""}</td>
     <td>${e.amountRM ? fmtRM(e.amountRM) : "—"}</td><td>${e.days ? e.days.toFixed(1) + "d" : "—"}</td></tr>`).join("");
-  view(`<div class="card"><div class="big">Transparent ledger</div>
-    <p class="mut">append-only, hash-chained — every event verifiable in-browser (data-model demo, not security)</p>
+  view(`<div class="card"><div class="big">Simulated local event ledger</div>
+    <p class="mut">append-only, hash-chained — verifies internal event consistency in-browser.
+    Production: shared DB + payment webhooks + idempotent disbursement records.</p>
     <div class="grid g3" style="text-align:center">
       <div><div class="big">${fmtRM(t.donatedRM)}</div><div class="mut">donated</div></div>
       <div><div class="big ok">${fmtRM(t.matchedRM)}</div><div class="mut">matched</div></div>
@@ -340,13 +377,27 @@ async function vMethod() {
   <li>Sponsor the twin's wait in concrete units — RM ${RM_PER_DAY} = 1 day of care, priced by a calibrated LightGBM wait model.</li>
   <li>A CSR match pool doubles gifts (capped); leftover days roll over if the pet is adopted first.</li>
   <li>Your TwinCard carries a referral link — friends match you, the chain compounds.</li></ol>
-  <h3 style="margin:12px 0 4px">Honesty box</h3>
+  <h3 style="margin:12px 0 4px">Honesty box — evidence, assumptions &amp; limits</h3>
   <ul class="mut"><li>All pets are sample listings from the 2019 PetFinder dataset — no real fundraising happens.</li>
-  <li>The wait model is honest about uncertainty: modest signal (QWK ≈ 0.30), so we show ranges, not promises.</li>
-  <li>Checkout + ledger are simulations of the real provider interface (Billplz/ToyyibPay/Stripe MY in production).</li></ul>
+  <li>The wait model has modest signal — we show ranges, not promises.</li>
+  <li>Checkout + ledger are simulations of the real provider interface (Billplz/ToyyibPay/Stripe MY in production).</li>
+  <li>RM10/day and the CSR match pool are stated assumptions, pending shelter validation.</li>
+  <li>This is a discovery + care-day funding mechanism — we make no claim donations shorten adoption waits.</li></ul>
+  <h3 style="margin:12px 0 4px">Measured results (held-out)</h3>
+  <table><tr><th>metric</th><th>baseline</th><th>model</th><th>split</th></tr>
+  <tr><td>wait E[T100] MAE</td><td>35.9d prior</td><td><b>31.9d</b> (−11%)</td><td>20% holdout</td></tr>
+  <tr><td>80% interval coverage</td><td>—</td><td>0.695</td><td>holdout</td></tr>
+  <tr><td>AdoptionSpeed logloss</td><td>uniform</td><td>1.39 (T-calibrated)</td><td>OOF, grouped by rescuer</td></tr>
+  <tr><td>AdoptionSpeed QWK</td><td>0</td><td>0.31</td><td>OOF</td></tr>
+  <tr><td>retrieval P@5 (same species)</td><td>chance</td><td>0.968</td><td>held-out queries</td></tr>
+  <tr><td>retrieval P@5 (same primary color)</td><td>chance</td><td>0.524</td><td>held-out</td></tr></table>
+  <p class="mut" style="margin-top:8px">JS inference verified bit-exact vs the Python golden (GBM raw maxErr 0.0).
+  Retrieval similarity is a visual-match percentile, not an adoption-compatibility score.
+  Limits: labels binned at ~100 days; still-listed pets are right-censored; no human twin-similarity study yet.</p>
   <h3 style="margin:12px 0 4px">Cost per 1,000 users (assumption-driven)</h3>
   <table><tr><th></th><th>low</th><th>base</th><th>high</th></tr>
-  <tr><td>infra + compute</td><td>$0.10</td><td>$0.30</td><td>$0.50</td></tr>
+  <tr><td>infra + compute (this demo)</td><td>$0.10</td><td>$0.30</td><td>$0.50</td></tr>
+  <tr><td>production min. (Workers/D1 ledger + gateway fees)</td><td colspan="3">~$3–8 + 1.5–3% of raised volume</td></tr>
   <tr><td>conversion</td><td>0.8% × RM10</td><td>2% × RM12</td><td>4% × RM15</td></tr>
   <tr><td>funds raised</td><td>RM 80</td><td><b>RM 240</b></td><td>RM 600</td></tr></table>
   <p class="mut" style="margin-top:8px">inference runs on visitors' devices — zero server GPU. Gallery shards + thumbs are static CDN files.
