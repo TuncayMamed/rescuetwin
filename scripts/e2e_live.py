@@ -22,6 +22,7 @@ with sync_playwright() as p:
     pg.on("pageerror", lambda e: errors.append(str(e)))
     t0 = time.time()
     pg.goto(URL, wait_until="load")
+    pg.wait_for_selector("#file", state="attached", timeout=60_000)  # module top-level await + model JSONs
     step("page load", pg.title() != "", f"{time.time()-t0:.1f}s")
     step("SIMULATED banner", pg.locator("#simbar").inner_text().startswith("SIMULATED"))
     step("tour button", pg.locator("#tour").count() == 1)
@@ -34,6 +35,9 @@ with sync_playwright() as p:
         step("embed+retrieval", True, f"{time.time()-t0:.0f}s total")
     except Exception as e:
         step("embed+retrieval", False, str(e)[:120])
+        w = pg.locator("#work")
+        print("   #work:", w.inner_text()[:200] if w.count() else "(gone)")
+        for e2 in errors[:10]: print("   CONSOLE:", e2[:160])
         pg.screenshot(path=str(SHOTS / "fail.png")); b.close(); sys.exit(1)
     twins = pg.locator(".twin")
     step("twin cards >=3", twins.count() >= 3, f"n={twins.count()}")

@@ -5,7 +5,7 @@ const DOG = [151, 268], CAT = [281, 285]; // ImageNet class ranges
 const MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225];
 
 let session = null;
-export async function loadEmbed(modelUrl = "models/mobilenetv3_224_int8.onnx") {
+export async function loadEmbed(modelUrl = "models/mobilenetv3_224_fp32.onnx") {
   ort.env.wasm.numThreads = 1;
   session = await ort.InferenceSession.create(modelUrl, { executionProviders: ["wasm"] });
   return session;
