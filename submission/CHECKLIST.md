@@ -12,9 +12,11 @@
 6. **Submit**: working link https://tuncaymamed.github.io/rescuetwin/ + notebook + writeup + video + cost table
 
 ## Status board
-- [x] app live at GitHub Pages
+- [x] app live at GitHub Pages — all artifacts deployed (ONNX int8, gallery, thumbs, pca)
 - [x] tabular model: OOF logloss 1.388 / QWK 0.30, holdout E[T100] MAE ~32d vs 36d prior
-- [ ] twin embeddings kernel (running)
-- [ ] public notebook run (running)
-- [ ] rules accepted (USER)
-- [ ] video recorded (USER)
+- [x] twin embeddings kernel — P@5 species 0.968, gallery 2000 pets
+- [x] JS parity: gbm maxErr 0, retrieval self-hit sim 0.998, pay/ledger tests pass
+- [ ] public notebook end-to-end run (running on Kaggle — long CPU queue; make public when done)
+- [ ] rules accepted (USER — kaggle.com/competitions/petfinder-ai-fur-good/rules)
+- [ ] video recorded (USER — script ready)
+- [ ] writeup pasted + submitted (USER)
