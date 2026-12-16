@@ -10,13 +10,26 @@ export const MATCH_POOL = { perDonorRM: 50, perChainRM: 500 };
 
 const CHAIN_KEY = "rescuetwin.chains.v1";
 
+function loadJSON(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+}
+function stableDonorId() {
+  try {
+    let d = localStorage.getItem("rescuetwin.donor");
+    if (!d) { d = "donor-" + crypto.randomUUID().slice(0, 8); localStorage.setItem("rescuetwin.donor", d); }
+    return d;
+  } catch { return "donor-anon"; }
+}
+
 export const state = {
   ledger: new Ledger(),
   provider: new SimulatedProvider({ pct: 0.015, flat: 0.5 }),
   gbm: null, calib: null, galleryManifest: null,
   pets: new Map(),          // petId -> enriched meta {..,p:[5],daysFunded,daysListed}
-  chains: new Map(JSON.parse(localStorage.getItem(CHAIN_KEY) || "[]")),
-  pendingTwin: null,        // {emb128, gate, imgBitmap}
+  chains: new Map(loadJSON(CHAIN_KEY, [])),
+  donorId: stableDonorId(), // one simulated identity per browser (per-donor caps depend on it)
+  pendingTwin: null,        // {emb128, gate, file, pct}
+  refChain: null, payCtx: null, lastChainId: null, tour: 0,
   ready: false,
 };
 

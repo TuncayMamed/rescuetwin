@@ -18,9 +18,11 @@ async function loadShard(species) {
   if (shards[species]) return shards[species];
   const sp = manifest.species.find((s) => s.species === species);
   const [buf, meta] = await Promise.all([
-    fetch(`gallery/${sp.file}`).then((r) => r.arrayBuffer()),
+    fetch(`gallery/${sp.file}`).then((r) => { if (!r.ok) throw new Error(`shard ${r.status}`); return r.arrayBuffer(); }),
     fetch(`gallery/${species}.meta.json`).then((r) => r.json()),
   ]);
+  if (buf.byteLength !== sp.n * sp.dim) throw new Error(`shard size mismatch: ${buf.byteLength} != ${sp.n * sp.dim}`);
+  if (meta.length !== sp.n) throw new Error(`meta length mismatch: ${meta.length} != ${sp.n}`);
   shards[species] = { emb: new Int8Array(buf), meta, scale: manifest.scale, n: sp.n };
   return shards[species];
 }

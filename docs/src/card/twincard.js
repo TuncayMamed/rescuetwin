@@ -31,8 +31,8 @@ export async function drawTwinCard(canvas, { userImg, twinThumbUrl, twin, funded
   ctx.font = "44px system-ui, sans-serif";
   const r = waitRange(twin.p, twin.daysListed || 0);
   const wk = (x) => (x >= 14 ? `${Math.round(x / 7)}wk` : `${Math.max(1, Math.round(x))}d`);
-  ctx.fillText(`likely wait: ${wk(r.p10)}–${wk(r.p90)} · ${fundedDays}/${targetDays} days funded`, 60, 1250);
-  ctx.fillText(`twin strength: top ${twin.pctRank}%`, 60, 1310);
+  ctx.fillText(`est. wait: ${wk(r.p10)}–${wk(r.p90)} · ${fundedDays}/${targetDays} days funded`, 60, 1250);
+  if (twin.pctRank != null) ctx.fillText(`visual match: top ${twin.pctRank}%`, 60, 1310);
 
   const qr = new Image();
   qr.src = qrPng(chainUrl, 200);
@@ -61,8 +61,10 @@ export async function shareCard(canvas, filename = "rescuetwin.png") {
   const blob = await new Promise((res) => canvas.toBlob(res, "image/png"));
   const file = new File([blob], filename, { type: "image/png" });
   if (navigator.canShare?.({ files: [file] })) {
-    await navigator.share({ files: [file], title: "My RescueTwin" });
-    return "shared";
+    try {
+      await navigator.share({ files: [file], title: "My RescueTwin" });
+      return "shared";
+    } catch (e) { if (e.name === "AbortError") return "cancelled"; }
   }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob); a.download = filename; a.click();

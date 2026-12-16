@@ -13,22 +13,25 @@ export function newChain(donorId) {
 }
 
 // Returns the match amount to release, or 0 if rules block it.
+// The CSR pool doubles every gift (incl. the chain starter's) — capped per donor
+// and per chain. Referral depth only grows when a NEW donor joins via the link.
 export function matchAmount(chain, donorId, amountRM, now = Date.now()) {
   if (!chain) return 0;
   if (now - chain.lastTs > MATCH.chainTTLms) return 0;          // stale chain
-  if (chain.donors.includes(donorId)) return 0;                 // self-referral
   if (chain.depth >= MATCH.maxDepth) return 0;
   const room = MATCH.poolCapPerChainRM - chain.matchedRM;
-  return Math.max(0, Math.min(amountRM, room, MATCH.poolCapPerDonorRM));
+  const used = (chain.donorMatch?.[donorId] || 0);
+  return Math.max(0, Math.min(amountRM, room, MATCH.poolCapPerDonorRM - used));
 }
 
 export function applyMatch(chain, donorId, amountRM, now = Date.now()) {
   const m = matchAmount(chain, donorId, amountRM, now);
   if (m > 0) {
     chain.matchedRM += m;
-    chain.donors.push(donorId);
-    chain.depth += 1;
+    (chain.donorMatch ||= {})[donorId] = used0(chain, donorId) + m;
+    if (!chain.donors.includes(donorId)) { chain.donors.push(donorId); chain.depth += 1; }
     chain.lastTs = now;
   }
   return m;
 }
+function used0(chain, donorId) { return chain.donorMatch[donorId] || 0; }

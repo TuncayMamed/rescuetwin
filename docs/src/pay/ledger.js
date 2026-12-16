@@ -10,14 +10,21 @@ async function sha256hex(str) {
 export class Ledger {
   constructor(storage = localStorage) {
     this.storage = storage;
-    this.entries = JSON.parse(storage.getItem(STORE_KEY) || "[]");
+    try { this.entries = JSON.parse(storage.getItem(STORE_KEY) || "[]"); }
+    catch { this.entries = []; }
+    this._q = Promise.resolve();
   }
 
   get last() {
     return this.entries[this.entries.length - 1] || null;
   }
 
-  async append(entry) {
+  // Serialized: concurrent appends must not read the same prevHash.
+  append(entry) {
+    return (this._q = this._q.then(() => this._append(entry)));
+  }
+
+  async _append(entry) {
     const prevHash = this.last ? this.last.hash : "GENESIS";
     const full = { id: crypto.randomUUID(), ts: Date.now(), prevHash, synthetic: false, ...entry };
     full.hash = await sha256hex(JSON.stringify({ ...full, hash: undefined }));

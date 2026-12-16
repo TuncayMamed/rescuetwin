@@ -32,6 +32,7 @@ export function remaining(p, d) {
 // Quantile of remaining listed time: smallest q>=0 with S(d+q)/S(d) <= 1-u.
 // Returns 100-d (rendered "100+ days") when the tail mass exceeds the quantile.
 export function quantileRemaining(p, d, u) {
+  if (d >= 100) return 30 * u; // past model horizon: rolling 30-day block convention
   const s = sKnots(p);
   const sd = S(d, s);
   const target = sd * (1 - u);
@@ -44,7 +45,7 @@ export function quantileRemaining(p, d, u) {
     const sNext = S(tNext, s);
     if (sNext <= target) {
       const sT = S(t, s);
-      return t + ((sT - target) / (sT - sNext + 1e-12)) * (tNext - t);
+      return Math.max(0, t + ((sT - target) / (sT - sNext + 1e-12)) * (tNext - t) - d);
     }
     t = tNext;
   }

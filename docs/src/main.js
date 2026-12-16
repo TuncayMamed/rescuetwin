@@ -3,7 +3,7 @@ import { loadEmbed, embed } from "./ml/embed.js";
 import { loadGallery, applyPca, topK } from "./ml/retrieval.js";
 import { GbmMulticlass } from "./ml/gbm.js";
 import { applyCalibration } from "./ml/calib.js";
-import { remaining, waitRange, campaignTarget, sKnots, S } from "./ml/waitmath.js";
+import { remaining, waitRange, campaignTarget } from "./ml/waitmath.js";
 import { drawTwinCard, shareCard } from "./card/twincard.js";
 import { state, loadModels, petProbs, predictedRemainingDays, RM_PER_DAY, saveChains } from "./state.js";
 import { newChain, applyMatch } from "./pay/match.js";
@@ -36,7 +36,7 @@ async function vHome() {
       <div class="big">Drop a photo</div>
       <p>or <button class="ghost sm" onclick="document.getElementById('file').click()">browse</button></p>
       <input type="file" id="file" accept="image/*" hidden>
-      <p class="mut">no pet? <a href="#/twin-sample" id="samp">try a sample photo</a> · <a href="#/gallery">browse the gallery</a></p>
+      <p class="mut">no pet? <a href="#/" id="samp">try a sample photo</a> · <a href="#/gallery">browse the gallery</a></p>
     </div>
     <div id="work" class="mut" style="margin-top:10px"></div>
   </div>
@@ -97,23 +97,21 @@ async function vTwin() {
   const tw = state.pendingTwin;
   if (!tw) return nav("#/");
   view(`<div class="card"><div class="big"><span class="spin"></span> searching ${tw.gate.species} gallery…</div></div>`);
-  const k = await topK(tw.emb128, tw.gate.species, 6);
+  const k = (await topK(tw.emb128, tw.gate.species, 6)).filter((c) => state.pets.has(c.meta.PetID));
+  if (!k.length) { view(`<div class="card"><span class="err">no gallery matches — try another photo</span></div>`); return; }
   const render = (mode) => {
-    let list = k;
-    if (mode === "need") {
-      list = [...k].sort((a, b) => {
-        const pa = state.pets.get(a.meta.PetID), pb = state.pets.get(b.meta.PetID);
-        return remaining(petProbs(pb), pb.daysListed) - remaining(petProbs(pa), pa.daysListed);
-      }).slice(0, 3);
-    } else list = k.slice(0, 3);
+    const list = (mode === "need"
+      ? [...k].sort((a, b) => remaining(petProbs(state.pets.get(b.meta.PetID)), state.pets.get(b.meta.PetID).daysListed)
+                              - remaining(petProbs(state.pets.get(a.meta.PetID)), state.pets.get(a.meta.PetID).daysListed))
+      : [...k]).slice(0, 3);
     const cards = list.map((c) => {
       const pet = state.pets.get(c.meta.PetID);
       const p = petProbs(pet);
       const rem = Math.round(remaining(p, pet.daysListed));
-      return `<div class="twin" data-pet="${c.meta.PetID}">
+      return `<div class="twin" data-pet="${c.meta.PetID}" data-pct="${Math.max(1, Math.round(100 - c.pctRank))}">
         <img src="${petThumb(c.meta.PetID)}" loading="lazy" alt="">
         <div class="in"><b>${esc(c.meta.Name || "Unnamed")}</b>
-        <div class="mut">visual match: top ${100 - c.pctRank}% of gallery · est. wait ~${rem}d</div>
+        <div class="mut">visual match: top ${Math.max(1, Math.round(100 - c.pctRank))}% of gallery · est. wait ~${rem}d</div>
         <div class="mut">${esc(STATES[c.meta.State] || c.meta.State)} · age ${c.meta.Age}mo</div></div>
       </div>`;
     }).join("");
@@ -125,7 +123,10 @@ async function vTwin() {
       </div></div>
       <div class="grid g3">${cards}</div>
       <div class="card"><button class="ghost" onclick="location.hash='#/'">try another photo</button></div>`);
-    document.querySelectorAll(".twin").forEach((el) => (el.onclick = () => nav("#/pet/" + el.dataset.pet)));
+    document.querySelectorAll(".twin").forEach((el) => (el.onclick = () => {
+      tw.pct = +el.dataset.pct;
+      nav("#/pet/" + el.dataset.pet);
+    }));
     document.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => render(b.dataset.mode)));
   };
   render("sim");
@@ -156,23 +157,25 @@ async function vPet(id) {
       ${pet.adopted ? '<p class="ok"><b>ADOPTED — gifts roll to the next waiting pet</b></p>' : ""}
     </div>
   </div>
+  ${pet.adopted ? `<div class="card"><div class="big">This one went home — gifts roll to the longest-waiting pet at the same shelter</div></div>` : `
   <div class="card">
     <div class="big">Fund days of care</div>
     <div class="grid g3" style="margin:10px 0">
       ${[10, 20, 50].map((rm) => `<button data-rm="${rm}">${fmtRM(rm)}<br><small>${(rm / RM_PER_DAY).toFixed(1)} day${rm / RM_PER_DAY === 1 ? "" : "s"}</small></button>`).join("")}
     </div>
     <p class="mut">1:1 sponsor match up to RM ${50} per donor · if ${esc(pet.Name || "this pet")} is adopted first, leftover days roll to the next pet at this shelter</p>
-  </div>
+  </div>`}
   <div class="card">
     <label>demo only — simulate time passing (updates the conditional estimate, changes nothing else)</label>
     <input type="range" id="days" min="0" max="120" value="${pet.daysListed}">
     <span id="dval" class="mut">${pet.daysListed} days listed</span>
   </div>`);
-  document.getElementById("days").oninput = (e) => {
+  const daysEl = document.getElementById("days");
+  daysEl.oninput = (e) => {
     pet.daysListed = +e.target.value;
-    document.getElementById("dval").textContent = `${pet.daysListed} days`;
-    vPet(id);
+    document.getElementById("dval").textContent = `${pet.daysListed} days listed`;
   };
+  daysEl.onchange = () => vPet(id); // full re-render only on release (keeps drag smooth)
   document.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => {
     state.payCtx = { petId: id, amountRM: +b.dataset.rm };
     nav("#/pay");
@@ -182,8 +185,8 @@ async function vPet(id) {
 // ---------- checkout ----------
 async function vPay() {
   const ctx = state.payCtx;
-  if (!ctx) return nav("#/");
-  const pet = state.pets.get(ctx.petId);
+  const pet = ctx && state.pets.get(ctx.petId);
+  if (!ctx || !pet) return nav("#/");
   const days = ctx.amountRM / RM_PER_DAY;
   const ref = state.refChain; // stashed by router when arriving via ?ref=<chainId>
   const fee = state.provider.feeFor(ctx.amountRM);
@@ -203,23 +206,35 @@ async function vPay() {
     <div id="msg" style="margin-top:10px"></div>
   </div>`);
   const msg = document.getElementById("msg");
+  let busy = false;
   const settle = async (outcome) => {
+    if (busy) return;
+    busy = true;
+    ["ok", "decline", "abandon"].forEach((x) => (document.getElementById(x).disabled = true));
+    if (pet.adopted) {
+      msg.innerHTML = `<span class="err">${esc(pet.Name || "This pet")} was just adopted — nothing charged. Gifts roll to the next waiting pet.</span>`;
+      return;
+    }
     const sess = await state.provider.create(ctx);
     const s = await state.provider.settle(sess.id, outcome);
     if (s.state !== "paid") {
       msg.innerHTML = `<span class="err">${s.state === "failed" ? "Card declined — try again." : "Checkout abandoned — nothing charged."}</span>`;
       await state.ledger.append({ type: s.state === "failed" ? "decline" : "abandon", petId: ctx.petId, shelterId: pet.RescuerID || "shelter", amountRM: 0 });
+      ["ok", "decline", "abandon"].forEach((x) => (document.getElementById(x).disabled = false));
+      busy = false;
       return;
     }
     await state.ledger.append({ type: "donation", petId: ctx.petId, shelterId: pet.RescuerID || "shelter", amountRM: ctx.amountRM, days, fee: s.feeRM });
-    pet.daysFunded += days;
-    // match chain
+    // match chain — stable donor identity (per-donor cap) + pool match credited as days
     let chain = ref ? state.chains.get(ref) : null;
-    if (!chain) { chain = newChain("donor-" + Math.random().toString(36).slice(2, 8)); state.chains.set(chain.id, chain); }
-    const donor = "donor-" + Math.random().toString(36).slice(2, 8);
-    const m = applyMatch(chain, donor, ctx.amountRM);
+    if (!chain) { chain = newChain(state.donorId); state.chains.set(chain.id, chain); }
+    const m = applyMatch(chain, state.donorId, ctx.amountRM);
     saveChains();
+    pet.daysFunded += days + m / RM_PER_DAY;
     if (m > 0) await state.ledger.append({ type: "match", petId: ctx.petId, shelterId: pet.RescuerID || "shelter", amountRM: m, days: m / RM_PER_DAY });
+    state.lastChainId = chain.id;
+    state.payCtx = null;
+    state.refChain = null; // consumed
     msg.innerHTML = `<p class="ok big">✓ funded ${days.toFixed(1)} days${m ? ` + RM ${m} matched` : ""}</p>
       <button id="card">create my TwinCard →</button>
       <p class="mut" style="margin-top:8px">chain link: <a href="#/pet/${ctx.petId}?ref=${chain.id}">ref=${chain.id.slice(0, 8)}</a></p>`;
@@ -233,19 +248,23 @@ async function vPay() {
 // ---------- twincard ----------
 async function vCard(id) {
   const pet = state.pets.get(id);
+  if (!pet) return nav("#/");
   const tw = state.pendingTwin;
   view(`${tourBar(3, "your TwinCard — the shareable receipt carrying the referral QR. Try share/download.")}
   <div class="card"><div class="big">Your TwinCard</div><div id="cw"><span class="spin"></span></div></div>`);
+  state.tour = 0; // tour ends on the card
   const cv = document.createElement("canvas");
   let userBmp;
-  if (tw?.file) userBmp = await createImageBitmap(tw.file);
-  else { userBmp = new Image(); userBmp.src = petThumb(id); await userBmp.decode(); }
+  try {
+    if (tw?.file) userBmp = await createImageBitmap(tw.file);
+    else { userBmp = new Image(); userBmp.src = petThumb(id); await userBmp.decode(); }
+  } catch { userBmp = new Image(); }
   const p = petProbs(pet);
   await drawTwinCard(cv, {
     userImg: userBmp, twinThumbUrl: petThumb(id),
-    twin: { name: pet.Name || "Unnamed", p, daysListed: pet.daysListed, pctRank: 97 },
+    twin: { name: pet.Name || "Unnamed", p, daysListed: pet.daysListed, pctRank: tw?.pct ?? null },
     fundedDays: Math.round(pet.daysFunded), targetDays: Math.round(remaining(p, pet.daysListed)),
-    chainUrl: location.origin + location.pathname + "#/pet/" + id + "?ref=" + (state.refChain || "demo"),
+    chainUrl: location.origin + location.pathname + "#/pet/" + id + "?ref=" + (state.lastChainId || "demo"),
   });
   document.getElementById("cw").innerHTML = "";
   cv.style.maxWidth = "420px"; cv.style.width = "100%";
@@ -281,12 +300,14 @@ async function vAdd() {
     const g = (id) => document.getElementById(id).value;
     const desc = g("desc");
     const f = document.getElementById("ph").files[0];
-    let photoAmt = f ? 1 : 0, dup = false, gate = null;
+    let photoAmt = f ? 1 : 0, dup = false, gate = null, photoErr = null;
     if (f) {
-      await loadEmbed();
-      const [r] = await Promise.all([embed(f), loadGallery()]);
-      gate = r.gate;
-      dup = await isDuplicate(applyPca(r.feat960), r.gate.species);
+      try {
+        await loadEmbed();
+        const [r] = await Promise.all([embed(f), loadGallery()]);
+        gate = r.gate;
+        dup = await isDuplicate(applyPca(r.feat960), r.gate.species);
+      } catch (e2) { photoErr = e2.message; }
     }
     const row = {
       Type: +g("type"), Age: +g("age"), Breed1: 307, Gender: +g("gender"),
@@ -303,6 +324,7 @@ async function vAdd() {
       <div class="card" style="border-color:${dup ? "var(--err)" : "var(--ok)"}">
         ${dup ? `<p class="err"><b>⚠ possible duplicate photo</b> — similarity over threshold. Campaign held for review.</p>` : ""}
         ${gate && !gate.isPet ? `<p class="err">photo doesn't look like a cat/dog</p>` : ""}
+        ${photoErr ? `<p class="err">photo check failed (${esc(photoErr)}) — duplicate check unavailable</p>` : ""}
         <p>predicted wait: <b>${wk(r.p10)}–${wk(r.p90)}</b> (median ~${wk(r.p50)}) · expected ${Math.round(remaining(p, 0))} billed days</p>
         <p class="mut">suggested target ≈ ${fmtRM(campaignTarget(p, 0, RM_PER_DAY))} at RM ${RM_PER_DAY}/day</p>
         <div class="mut">P(fast) = ${(p[0] + p[1]).toFixed(2)} · P(long) = ${(p[3] + p[4]).toFixed(2)}</div>
@@ -328,9 +350,10 @@ async function vGallery() {
   document.querySelectorAll("[data-adopt]").forEach((b) => (b.onclick = async (e) => {
     e.stopPropagation();
     const pet = state.pets.get(b.dataset.adopt);
+    if (!pet || pet.adopted) return; // idempotent
     pet.adopted = true;
-    // rollover: leftover days -> next pet by predicted remaining
-    const left = Math.max(0, remaining(petProbs(pet), pet.daysListed) - pet.daysFunded);
+    // rollover: only unspent funded balance rolls (funded days already consumed by the stay don't)
+    const left = Math.max(0, pet.daysFunded - Math.min(pet.daysFunded, pet.daysListed));
     if (left > 0) {
       const next = [...state.pets.values()]
         .filter((q) => !q.adopted && q.PetID !== pet.PetID && q.species === pet.species)
@@ -349,7 +372,7 @@ async function vLedger() {
   const t = state.ledger.totals();
   const rows = state.ledger.entries.slice(-40).reverse().map((e) => `
     <tr><td>${new Date(e.ts).toLocaleTimeString()}</td><td>${e.type}</td>
-    <td>${e.petId?.slice(0, 9) || ""}${e.synthetic ? ' <span class="badge">sim</span>' : ""}</td>
+    <td>${String(e.petId ?? "").slice(0, 9)}${e.synthetic ? ' <span class="badge">sim</span>' : ""}</td>
     <td>${e.amountRM ? fmtRM(e.amountRM) : "—"}</td><td>${e.days ? e.days.toFixed(1) + "d" : "—"}</td></tr>`).join("");
   view(`<div class="card"><div class="big">Simulated local event ledger</div>
     <p class="mut">append-only, hash-chained — verifies internal event consistency in-browser.
