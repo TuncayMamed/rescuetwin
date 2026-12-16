@@ -8,7 +8,7 @@ let session = null, sessionP = null;
 export function loadEmbed(modelUrl = "models/mobilenetv3_224_fp32.onnx") {
   if (!sessionP) {
     ort.env.wasm.numThreads = 1;
-    ort.env.wasm.wasmPaths = "lib/ort/";
+    ort.env.wasm.wasmPaths = new URL("../../lib/ort/", import.meta.url).href; // absolute — .mjs needs a valid module specifier
     sessionP = ort.InferenceSession.create(modelUrl, { executionProviders: ["wasm"] })
       .then((s) => (session = s))
       .catch((e) => { sessionP = null; throw e; });
