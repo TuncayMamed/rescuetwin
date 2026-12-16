@@ -85,14 +85,10 @@ with sync_playwright() as p:
     pg.wait_for_timeout(1500)
     lb = pg.content()
     step("ledger page", "ledger" in lb.lower())
-    if pg.locator("#vr").count() or pg.locator("text=verif").count():
-        for sel in ["button"]:
-            pass
-        btns = [b.inner_text() for b in pg.locator("button").all()]
-        if any("verif" in t.lower() for t in btns):
-            pg.click("text=verif" if pg.locator("text=verif").count() else "button")
-            pg.wait_for_timeout(800)
-    step("hash chain verify", "verified" in pg.content() or "entries verified" in pg.content())
+    if pg.locator("#ver").count():
+        pg.click("#ver")
+        pg.wait_for_function("document.getElementById('vr') && document.getElementById('vr').textContent.length > 0", timeout=10_000)
+    step("hash chain verify", "verified" in pg.content())
     pg.screenshot(path=str(SHOTS / "6_ledger.png"))
 
     # gallery + method + add-pet smoke

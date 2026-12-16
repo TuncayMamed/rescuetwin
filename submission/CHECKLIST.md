@@ -23,7 +23,7 @@
       if judges ask, dataset is the official competition corpus (no live scraping)
 
 ## Status board
-- [x] app live at GitHub Pages — all artifacts deployed (ONNX int8, gallery, thumbs, pca)
+- [x] app live at GitHub Pages — all artifacts deployed (ONNX fp32, gallery, thumbs, pca)
 - [x] tabular model: OOF logloss 1.388 / QWK 0.30, holdout E[T100] MAE ~32d vs 36d prior
 - [x] twin embeddings kernel — P@5 species 0.968, gallery 2000 pets
 - [x] JS parity: gbm maxErr 0, retrieval self-hit sim 0.998, pay/ledger tests pass

@@ -7,7 +7,7 @@ wait-days pricing (LightGBM JSON) → simulated checkout → match chains → Tw
 - `docs/` — the static PWA (GitHub Pages source, no build step). Live: https://tuncaymamed.github.io/rescuetwin/
   - `src/ml/` — gbm.js (LightGBM JSON walker), embed.js (onnxruntime-web), retrieval.js, waitmath.js, calib.js, dupguard.js
   - `src/pay/` — provider.js (PaymentProvider + SimulatedProvider), ledger.js (hash-chained), match.js (CSR pool caps)
-  - `models/` — gbm.json, calib.json, feature_spec.json, golden.json, pet_probs.json, breeds.json, pca.json, mobilenetv3_224_int8.onnx
+  - `models/` — gbm.json, calib.json, feature_spec.json, golden.json, pet_probs.json, breeds.json, pca.json, mobilenetv3_224_fp32.onnx
   - `gallery/` — manifest.json, {dog,cat}.emb.bin (int8 128-d), {dog,cat}.meta.json, pet_probs.json, thumbs/{PetID}.webp
 - `scripts/` — kernel_tabular.py (stage A), kernel_embed.py (stage B), make_notebook.py (builds the public .ipynb)
 - `notebook/rescuetwin_pipeline.ipynb` — public end-to-end notebook (pushed as kernel rescuetwin-end-to-end-ml-pipeline)
@@ -29,3 +29,4 @@ wait-days pricing (LightGBM JSON) → simulated checkout → match chains → Tw
 - Golden rows: export via `to_json` (NaN->null), never `to_dict` (NaN literal breaks JSON).
 - LightGBM tree walk: trees interleaved `i % num_class`; missing_type "NaN"->default_left, "Zero"->fval=0; "==" thresholds are `||` code lists. Model trained on raw ints — app must feed raw ints (no pandas_categorical remap).
 - Kaggle comp file downloads 403 until rules accepted (user must accept manually; also needed to submit).
+- ort-web WASM has NO ConvInteger impl — kernel `quantize_dynamic` output is unusable in-browser; ship fp32 or weight-only QDQ.
